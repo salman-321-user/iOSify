@@ -1,0 +1,288 @@
+package com.msalman.iosify.overlay
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
+import com.msalman.iosify.data.AppRepository
+import com.msalman.iosify.data.BarStyle
+import com.msalman.iosify.data.Prefs
+import com.msalman.iosify.launcher.LauncherActivity
+import com.msalman.iosify.ui.ios.IOSStatusBar
+import com.msalman.iosify.ui.ios.statusBarHeightPx
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Draws the iOS status bar over every app and opens Control Center. An accessibility service is
+ * the only way an app can put a window above the real status bar without root.
+ */
+class IOSAccessibilityService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var instance: IOSAccessibilityService? = null
+            private set
+
+        val running = MutableStateFlow(false)
+
+        fun isEnabled(context: Context): Boolean {
+            val enabled = Settings.Secure.getString(
+                context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val me = ComponentName(context, IOSAccessibilityService::class.java)
+            return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
+        }
+    }
+
+    private lateinit var wm: WindowManager
+    private val scope = MainScope()
+    private val main = Handler(Looper.getMainLooper())
+    private val onLauncher = MutableStateFlow(false)
+    private var ignoredPackages: Set<String> = emptySet()
+
+    private var statusView: View? = null
+    private var statusOwner: OverlayOwner? = null
+    private var ccView: View? = null
+    private var ccOwner: OverlayOwner? = null
+    private var ccOpenedAt = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        running.value = true
+        Prefs.init(this)
+        AppRepository.start(this)
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        ignoredPackages = buildSet {
+            add("com.android.systemui")
+            runCatching {
+                getSystemService(InputMethodManager::class.java).enabledInputMethodList.forEach { add(it.packageName) }
+            }
+        }
+        scope.launch {
+            combine(Prefs.statusBarEnabled, Prefs.controlCenterEnabled) { bar, cc -> bar to cc }
+                .collect { updateStatusWindow() }
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg in ignoredPackages) return
+        val cls = event.className?.toString().orEmpty()
+        if (pkg == packageName) {
+            // Our own screens: only the home screen draws its own status bar.
+            if (cls.startsWith(packageName) || cls.startsWith("com.msalman")) {
+                onLauncher.value = cls == LauncherActivity::class.java.name
+            }
+        } else {
+            onLauncher.value = false
+        }
+        // Switching apps (e.g. pressing Home) closes Control Center.
+        if (ccView != null && SystemClock.uptimeMillis() - ccOpenedAt > 600) hideControlCenter()
+    }
+
+    override fun onInterrupt() = Unit
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::wm.isInitialized) updateStatusWindow()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        tearDown()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        tearDown()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun tearDown() {
+        removeControlCenterNow()
+        removeStatusWindow()
+        instance = null
+        running.value = false
+    }
+
+    /**
+     * With the iOS bar on, a full-width window covers the real status bar. With only Control Center
+     * on, an invisible strip in the top-right corner catches the swipe.
+     */
+    private fun updateStatusWindow() {
+        val showBar = Prefs.statusBarEnabled.value
+        val cc = Prefs.controlCenterEnabled.value
+        if (!showBar && !cc) {
+            removeStatusWindow()
+            return
+        }
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (landscape) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val params = WindowManager.LayoutParams(
+            if (showBar) WindowManager.LayoutParams.MATCH_PARENT else (resources.displayMetrics.widthPixels * 0.35f).toInt(),
+            statusBarHeightPx(this),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or (if (showBar) Gravity.START else Gravity.END)
+            coverSystemBars()
+        }
+        val existing = statusView
+        if (existing != null) {
+            runCatching { wm.updateViewLayout(existing, params) }
+            return
+        }
+        val owner = OverlayOwner()
+        val view = createOverlayView(this, owner) {
+            StatusOverlay(onLauncher, onPullRight = ::showControlCenter, onPullLeft = ::openNotifications)
+        }
+        try {
+            wm.addView(view, params)
+            statusView = view
+            statusOwner = owner
+        } catch (_: Exception) {
+            owner.destroy()
+        }
+    }
+
+    private fun removeStatusWindow() {
+        statusView?.let { runCatching { wm.removeViewImmediate(it) } }
+        statusView = null
+        statusOwner?.destroy()
+        statusOwner = null
+    }
+
+    private fun openNotifications() {
+        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    }
+
+    fun showControlCenter() {
+        if (ccView != null || !::wm.isInitialized) return
+        val blur = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
+        val owner = OverlayOwner()
+        val actions = ControlActions(this)
+        val view = createOverlayView(this, owner) {
+            ControlCenter(actions, blurred = blur, onClosed = ::hideControlCenter)
+        }
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (blur) flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            coverSystemBars()
+            if (blur && Build.VERSION.SDK_INT >= 31) blurBehindRadius = 90
+        }
+        try {
+            wm.addView(view, params)
+            ccView = view
+            ccOwner = owner
+            ccOpenedAt = SystemClock.uptimeMillis()
+        } catch (_: Exception) {
+            owner.destroy()
+        }
+    }
+
+    /** Removal is posted so it never happens in the middle of the window's own frame. */
+    fun hideControlCenter() {
+        main.post { removeControlCenterNow() }
+    }
+
+    private fun removeControlCenterNow() {
+        ccView?.let { runCatching { wm.removeViewImmediate(it) } }
+        ccView = null
+        ccOwner?.destroy()
+        ccOwner = null
+    }
+}
+
+/**
+ * The overlay over the real status bar. Swiping down on its right part opens Control Center, on the
+ * left part the notification shade, as on iOS. Nothing is drawn on our own home screen, which has
+ * its own transparent status bar.
+ */
+@Composable
+private fun StatusOverlay(onLauncher: StateFlow<Boolean>, onPullRight: () -> Unit, onPullLeft: () -> Unit) {
+    val showBar by Prefs.statusBarEnabled.collectAsState()
+    val ccEnabled by Prefs.controlCenterEnabled.collectAsState()
+    val style by Prefs.barStyle.collectAsState()
+    val launcher by onLauncher.collectAsState()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val right by rememberUpdatedState(onPullRight)
+    val left by rememberUpdatedState(onPullLeft)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(showBar, ccEnabled) {
+                val threshold = 28.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val isRight = !showBar || down.position.x > size.width * 0.55f
+                    var dy = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        dy += change.positionChange().y
+                        if (dy > threshold) {
+                            change.consume()
+                            if (isRight && ccEnabled) right() else left()
+                            break
+                        }
+                    }
+                }
+            }
+    ) {
+        if (showBar && !launcher && !landscape) {
+            val dark = style == BarStyle.DARK
+            Box(Modifier.fillMaxSize().background(if (dark) Color.Black else Color.White)) {
+                IOSStatusBar(if (dark) Color.White else Color.Black, Modifier.fillMaxSize())
+            }
+        }
+    }
+}
