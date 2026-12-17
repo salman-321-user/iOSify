@@ -14,6 +14,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.msalman.iosify.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -140,14 +143,18 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
             .verticalScroll(rememberScrollState())
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
-        Text(
-            "iOSify", color = palette.label, fontSize = 34.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 20.dp, top = 16.dp),
+        Image(
+            painterResource(R.drawable.iosify_logo),
+            contentDescription = "iOSify",
+            modifier = Modifier
+                .padding(top = 20.dp)
+                .size(180.dp)
+                .align(Alignment.CenterHorizontally),
         )
         Text(
             "Give your Android the look and feel of an iPhone.",
-            color = palette.secondaryLabel, fontSize = 15.sp,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp),
+            color = palette.secondaryLabel, fontSize = 15.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp),
         )
 
         IOSSection(
