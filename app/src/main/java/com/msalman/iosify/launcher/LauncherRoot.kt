@@ -85,9 +85,35 @@ import com.msalman.iosify.ui.ios.IOSStatusBar
 import com.msalman.iosify.ui.ios.rememberStatusBarHeight
 import kotlinx.coroutines.flow.SharedFlow
 import kotlin.math.min
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.key
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private const val COLS = 4
 private val TopRowHeight = 40.dp
+private val GridPadding = 14.dp
+private val EdgeZone = 30.dp
+
+/** An icon being dragged. [pending] drags started by a long press in normal mode and waiting for the finger to move. */
+private class DragInfo(val app: AppEntry, start: Offset, val grab: Offset, pending: Boolean) {
+    var pending by mutableStateOf(pending)
+    var pointer by mutableStateOf(start)
+    val startPointer = start
+}
+
+/** Where a dragged icon would land: a home screen position across all pages, or a dock position. */
+private data class Slot(val dock: Boolean, val index: Int)
 
 /** Picks Phone, Messages, Browser and Camera for the dock on first run. */
 private fun defaultDockKeys(context: Context, apps: List<AppEntry>): List<String> {
@@ -130,9 +156,28 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     }
 
     val byKey = remember(apps) { apps.associateBy { it.key } }
-    val dockApps = remember(byKey, dockKeys) { dockKeys.mapNotNull { byKey[it] } }
-    val homeApps = remember(byKey, homeKeys, dockKeys) { homeKeys.filter { it !in dockKeys }.mapNotNull { byKey[it] } }
-    val pages = remember(homeApps, rows) { homeApps.chunked(COLS * rows).ifEmpty { listOf(emptyList()) } }
+    val savedDock = remember(byKey, dockKeys) { dockKeys.mapNotNull { byKey[it] } }
+    val savedHome = remember(byKey, homeKeys, dockKeys) { homeKeys.filter { it !in dockKeys }.mapNotNull { byKey[it] } }
+
+    // While an icon is dragged the screen shows a working copy of the layout, saved on drop.
+    var drag by remember { mutableStateOf<DragInfo?>(null) }
+    var workingHome by remember { mutableStateOf<List<String>>(emptyList()) }
+    var workingDock by remember { mutableStateOf<List<String>>(emptyList()) }
+    val dragging = drag != null
+    val homeApps = remember(dragging, workingHome, savedHome, byKey) {
+        if (dragging) workingHome.mapNotNull { byKey[it] } else savedHome
+    }
+    val dockApps = remember(dragging, workingDock, savedDock, byKey) {
+        if (dragging) workingDock.mapNotNull { byKey[it] } else savedDock
+    }
+    val draggingKey = drag?.takeIf { !it.pending }?.app?.key
+
+    val perPage = COLS * rows
+    val pages = remember(homeApps, rows, dragging) {
+        val chunks = homeApps.chunked(perPage).ifEmpty { listOf(emptyList()) }
+        // Dragging onto a full last page offers a fresh page after it, as on iOS.
+        if (drag != null && chunks.last().size >= perPage) chunks + listOf(emptyList()) else chunks
+    }
     val pageCount by rememberUpdatedState(pages.size + 1) // last page is the App Library
     val pagerState = rememberPagerState { pageCount }
 
@@ -141,6 +186,91 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     var spotlight by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<LibCategory?>(null) }
     var removeTarget by remember { mutableStateOf<AppEntry?>(null) }
+
+    var gridBounds by remember { mutableStateOf(Rect.Zero) }
+    var dockBounds by remember { mutableStateOf(Rect.Zero) }
+    var rootWidth by remember { mutableIntStateOf(0) }
+    var edge by remember { mutableIntStateOf(0) }
+    var lastSlot by remember { mutableStateOf<Slot?>(null) }
+    val haptics = LocalHapticFeedback.current
+
+    val startDrag: (AppEntry, Offset, Offset) -> Unit = { app, pointer, topLeft ->
+        if (drag == null) {
+            workingHome = savedHome.map { it.key }
+            workingDock = savedDock.map { it.key }
+            lastSlot = null
+            drag = DragInfo(app, pointer, pointer - topLeft, pending = !editMode)
+        }
+    }
+
+    fun moveTo(key: String, slot: Slot) {
+        val home = workingHome - key
+        val dock = workingDock - key
+        if (slot.dock) {
+            if (dock.size >= 4) return
+            workingDock = dock.toMutableList().apply { add(slot.index.coerceIn(0, size), key) }
+            workingHome = home
+        } else {
+            workingHome = home.toMutableList().apply { add(slot.index.coerceIn(0, size), key) }
+            workingDock = dock
+        }
+    }
+
+    // Works out which slot is under the dragged icon and moves it there.
+    val evaluate by rememberUpdatedState {
+        val d = drag
+        if (d != null && !d.pending) {
+            val iconPx = with(density) { iconSize.toPx() }
+            val center = d.pointer - d.grab + Offset(iconPx / 2, iconPx / 2)
+            val edgePx = with(density) { EdgeZone.toPx() }
+            edge = when {
+                dockBounds != Rect.Zero && center.y >= dockBounds.top -> 0
+                d.pointer.x < edgePx -> -1
+                rootWidth > 0 && d.pointer.x > rootWidth - edgePx -> 1
+                else -> 0
+            }
+            val key = d.app.key
+            val slot = when {
+                dockBounds.contains(center) -> {
+                    val n = workingDock.size + if (key in workingDock) 0 else 1
+                    if (n > 4) null
+                    else Slot(true, ((center.x - dockBounds.left) / (dockBounds.width / n)).toInt().coerceIn(0, n - 1))
+                }
+                gridBounds.contains(center) && pagerState.currentPage < pages.size -> {
+                    val col = ((center.x - gridBounds.left) / (gridBounds.width / COLS)).toInt().coerceIn(0, COLS - 1)
+                    val row = ((center.y - gridBounds.top) / (gridBounds.height / rows)).toInt().coerceIn(0, rows - 1)
+                    Slot(false, pagerState.currentPage * perPage + row * COLS + col)
+                }
+                else -> null
+            }
+            if (slot != null && slot != lastSlot) {
+                lastSlot = slot
+                moveTo(key, slot)
+            }
+        }
+    }
+
+    fun endDrag() {
+        val d = drag ?: return
+        if (!d.pending) Prefs.setLayout(workingHome, workingDock)
+        drag = null
+        edge = 0
+        lastSlot = null
+    }
+
+    // Holding the icon at a screen edge turns the page.
+    val homePageCount by rememberUpdatedState(pages.size)
+    LaunchedEffect(edge) {
+        if (edge == 0) return@LaunchedEffect
+        while (true) {
+            delay(650)
+            val target = (pagerState.currentPage + edge).coerceIn(0, homePageCount - 1)
+            if (target == pagerState.currentPage) break
+            pagerState.animateScrollToPage(target)
+            lastSlot = null
+            evaluate()
+        }
+    }
 
     val launch: (AppEntry, Rect) -> Unit = { app, b ->
         val rect = if (b.width > 0f) android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()) else null
@@ -176,7 +306,38 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     val dim by animateFloatAsState(if (overlayOpen) 1f else 0f, tween(260), label = "dim")
     LaunchedEffect(overlayOpen) { setWindowBlur(if (overlayOpen) 80 else 0) }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { rootWidth = it.width }
+            // Follows the finger once an icon drag has started. The Initial pass sees the events
+            // before the pager and icons do, so consuming them here stops the pager from scrolling.
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val d = drag ?: continue
+                        val change = event.changes.firstOrNull() ?: continue
+                        if (!change.pressed) {
+                            endDrag()
+                            continue
+                        }
+                        if (d.pending) {
+                            // Long-pressed in normal mode: moving the finger turns the menu into a drag.
+                            if ((change.position - d.startPointer).getDistance() < slop) continue
+                            menu = null
+                            editMode = true
+                            d.pending = false
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        change.consume()
+                        d.pointer = change.position
+                        evaluate()
+                    }
+                }
+            }
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -203,7 +364,15 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
             }
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.weight(1f).fillMaxWidth().onSizeChanged { gridHeightPx = it.height },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { gridHeightPx = it.height }
+                    .onGloballyPositioned {
+                        val b = it.boundsInWindow()
+                        val pad = with(density) { GridPadding.toPx() }
+                        gridBounds = Rect(b.left + pad, b.top, b.right - pad, b.bottom)
+                    },
                 beyondViewportPageCount = 1,
             ) { page ->
                 if (page < pages.size) {
@@ -212,6 +381,8 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                         rows = rows,
                         iconSize = iconSize,
                         editMode = editMode,
+                        draggingKey = draggingKey,
+                        onDragStart = startDrag,
                         onLaunch = launch,
                         onLongPress = { app, b -> menu = MenuTarget(app, b, fromLibrary = false) },
                         onRemove = { removeTarget = it },
@@ -235,7 +406,17 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 showDots = editMode || pagerState.isScrollInProgress || pagerState.currentPage >= pages.size,
                 onSearch = { spotlight = true },
             )
-            Dock(dockApps, iconSize, editMode, launch, { app, b -> menu = MenuTarget(app, b, false) }, { removeTarget = it })
+            Dock(
+                apps = dockApps,
+                iconSize = iconSize,
+                editMode = editMode,
+                draggingKey = draggingKey,
+                onLaunch = launch,
+                onLongPress = { app, b -> menu = MenuTarget(app, b, false) },
+                onRemove = { removeTarget = it },
+                onDragStart = startDrag,
+                onBounds = { dockBounds = it },
+            )
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
 
@@ -283,7 +464,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
 
         removeTarget?.let { app ->
             IOSAlert(
-                title = "Remove “${app.label}”?",
+                title = "Remove â€œ${app.label}â€?",
                 message = "Removing from Home Screen will keep the app in your App Library.",
                 buttons = listOf(
                     AlertButton("Delete App", destructive = true) { AppRepository.uninstall(context, app) },
@@ -291,6 +472,22 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                     AlertButton("Cancel", bold = true),
                 ),
                 onDismiss = { removeTarget = null },
+            )
+        }
+
+        // The dragged icon floats above everything, slightly enlarged, under the finger.
+        drag?.takeIf { !it.pending }?.let { d ->
+            val topLeft = d.pointer - d.grab
+            Image(
+                d.app.icon, contentDescription = null,
+                modifier = Modifier
+                    .offset { IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt()) }
+                    .size(iconSize)
+                    .graphicsLayer {
+                        scaleX = 1.12f
+                        scaleY = 1.12f
+                        alpha = 0.95f
+                    }
             )
         }
     }
@@ -302,6 +499,8 @@ private fun HomePage(
     rows: Int,
     iconSize: Dp,
     editMode: Boolean,
+    draggingKey: String?,
+    onDragStart: (AppEntry, Offset, Offset) -> Unit,
     onLaunch: (AppEntry, Rect) -> Unit,
     onLongPress: (AppEntry, Rect) -> Unit,
     onRemove: (AppEntry) -> Unit,
@@ -313,14 +512,21 @@ private fun HomePage(
     val enter by rememberUpdatedState(onEnterEdit)
     val exit by rememberUpdatedState(onExitEdit)
     val editing by rememberUpdatedState(editMode)
+    val appCount by rememberUpdatedState(apps.size)
+    val rowCount by rememberUpdatedState(rows)
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = GridPadding)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { if (editing) exit() },
-                    onLongPress = { if (!editing) enter() },
+                    onLongPress = { pos ->
+                        // Long-pressing an icon opens its menu instead; only empty space enters edit mode.
+                        val col = (pos.x / (size.width / COLS)).toInt().coerceIn(0, COLS - 1)
+                        val row = (pos.y / (size.height / rowCount)).toInt().coerceIn(0, rowCount - 1)
+                        if (!editing && row * COLS + col >= appCount) enter()
+                    },
                 )
             }
             .pointerInput(Unit) {
@@ -337,21 +543,26 @@ private fun HomePage(
     ) {
         val cellW = maxWidth / COLS
         val cellH = maxHeight / rows
-        Column {
-            for (r in 0 until rows) {
-                Row(Modifier.height(cellH)) {
-                    for (c in 0 until COLS) {
-                        Box(Modifier.width(cellW).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                            apps.getOrNull(r * COLS + c)?.let { app ->
-                                AppIcon(
-                                    app, iconSize,
-                                    editMode = editMode,
-                                    onClick = { onLaunch(app, it) },
-                                    onLongPress = { onLongPress(app, it) },
-                                    onRemove = { onRemove(app) },
-                                )
-                            }
-                        }
+        // Icons are placed by position rather than in rows, and keyed by app, so when the order
+        // changes during a drag each icon keeps its identity and slides to its new cell.
+        apps.forEachIndexed { i, app ->
+            key(app.key) {
+                val target = with(LocalDensity.current) {
+                    IntOffset((cellW * (i % COLS)).roundToPx(), (cellH * (i / COLS)).roundToPx())
+                }
+                val position by animateIntOffsetAsState(
+                    target, spring(dampingRatio = 0.8f, stiffness = 450f), label = "slot",
+                )
+                Box(Modifier.offset { position }.size(cellW, cellH), contentAlignment = Alignment.Center) {
+                    if (app.key != draggingKey) {
+                        AppIcon(
+                            app, iconSize,
+                            editMode = editMode,
+                            onClick = { onLaunch(app, it) },
+                            onLongPress = { onLongPress(app, it) },
+                            onRemove = { onRemove(app) },
+                            onDragStart = { pointer, topLeft -> onDragStart(app, pointer, topLeft) },
+                        )
                     }
                 }
             }
@@ -398,15 +609,19 @@ private fun Dock(
     apps: List<AppEntry>,
     iconSize: Dp,
     editMode: Boolean,
+    draggingKey: String?,
     onLaunch: (AppEntry, Rect) -> Unit,
     onLongPress: (AppEntry, Rect) -> Unit,
     onRemove: (AppEntry) -> Unit,
+    onDragStart: (AppEntry, Offset, Offset) -> Unit,
+    onBounds: (Rect) -> Unit,
 ) {
     Box(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .height(iconSize + 30.dp)
+            .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .clip(RoundedCornerShape(34.dp))
             .background(Color.White.copy(alpha = 0.24f)),
         contentAlignment = Alignment.Center,
@@ -417,14 +632,22 @@ private fun Dock(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             apps.forEach { app ->
-                AppIcon(
-                    app, iconSize,
-                    showLabel = false,
-                    editMode = editMode,
-                    onClick = { onLaunch(app, it) },
-                    onLongPress = { onLongPress(app, it) },
-                    onRemove = { onRemove(app) },
-                )
+                key(app.key) {
+                    if (app.key == draggingKey) {
+                        // Keep the gap open where the icon will land.
+                        Spacer(Modifier.size(iconSize))
+                    } else {
+                        AppIcon(
+                            app, iconSize,
+                            showLabel = false,
+                            editMode = editMode,
+                            onClick = { onLaunch(app, it) },
+                            onLongPress = { onLongPress(app, it) },
+                            onRemove = { onRemove(app) },
+                            onDragStart = { pointer, topLeft -> onDragStart(app, pointer, topLeft) },
+                        )
+                    }
+                }
             }
         }
     }

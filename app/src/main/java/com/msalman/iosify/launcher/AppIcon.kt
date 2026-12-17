@@ -12,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -29,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -73,8 +77,10 @@ fun AppIcon(
     onClick: (Rect) -> Unit,
     onLongPress: (Rect) -> Unit = {},
     onRemove: (() -> Unit)? = null,
+    onDragStart: ((pointer: Offset, iconTopLeft: Offset) -> Unit)? = null,
 ) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
+    val dragStart by rememberUpdatedState(onDragStart)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
@@ -97,6 +103,21 @@ fun AppIcon(
             Modifier
                 .size(iconSize)
                 .onGloballyPositioned { bounds = it.boundsInWindow() }
+                .then(
+                    if (onDragStart == null) Modifier
+                    else Modifier.pointerInput(editMode) {
+                        // Only the start is detected here; the home screen follows the finger from then
+                        // on, so the drag survives this icon moving to another page.
+                        val start: (Offset) -> Unit = { local ->
+                            dragStart?.invoke(bounds.topLeft + local, bounds.topLeft)
+                        }
+                        if (editMode) {
+                            detectDragGestures(onDragStart = start) { _, _ -> }
+                        } else {
+                            detectDragGesturesAfterLongPress(onDragStart = start) { _, _ -> }
+                        }
+                    }
+                )
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale

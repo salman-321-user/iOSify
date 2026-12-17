@@ -102,6 +102,13 @@ object Prefs {
         setDock(dockKeys.value - key)
     }
 
+    /** Saves the order after the user drags icons around the home screen and dock. */
+    fun setLayout(home: List<String>, dock: List<String>) {
+        val newDock = dock.distinct().take(4)
+        setDock(newDock)
+        setHome(home.distinct().filter { it !in newDock })
+    }
+
     fun addToHome(key: String) {
         if (key !in homeKeys.value && key !in dockKeys.value) setHome(homeKeys.value + key)
     }
