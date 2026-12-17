@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
+import com.msalman.iosify.notifications.NotificationStore
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
@@ -106,6 +108,8 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
     val home = remember(refreshTick) { isDefaultHome(context) }
     val accessibility = remember(refreshTick) { IOSAccessibilityService.isEnabled(context) }
     val canWrite = remember(refreshTick) { Settings.System.canWrite(context) }
+    val notificationAccess = remember(refreshTick) { NotificationStore.isAccessGranted(context) }
+    val notificationCenter by Prefs.notificationCenterEnabled.collectAsState()
     val dndAccess = remember(refreshTick) {
         context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
     }
@@ -159,7 +163,7 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
 
         IOSSection(
             header = "SETUP",
-            footer = "Turn on each part once. Android doesn't let any app replace the lock screen or the real notification shade, so those keep your phone's own style.",
+            footer = "Turn on each part once. Android doesn't let any app replace the lock screen, so it keeps your phone's own style.",
         ) {
             IOSRow(
                 "Home Screen", Icons.Filled.Home, IOSColors.Blue,
@@ -169,6 +173,11 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
                 "Status Bar & Control Center", Icons.Filled.Accessibility, IOSColors.Gray,
                 value = status(accessibility), valueColor = statusColor(accessibility), chevron = true,
                 onClick = { context.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            )
+            IOSRow(
+                "Notifications", Icons.Filled.Notifications, IOSColors.Red,
+                value = status(notificationAccess), valueColor = statusColor(notificationAccess), chevron = true,
+                onClick = { context.open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
             )
             IOSRow(
                 "Brightness & Rotation", Icons.Filled.BrightnessMedium, IOSColors.Orange,
@@ -193,7 +202,7 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
         }
 
         IOSSection(
-            footer = "Is the iOSify switch greyed out in Accessibility? Android does that for apps installed from an APK file. Open App Info, tap the ⋮ menu, choose “Allow restricted settings”, then turn the switch on.",
+            footer = "Is the iOSify switch greyed out in Accessibility or Notification access? Android does that for apps installed from an APK file. Open App Info, tap the ⋮ menu, choose “Allow restricted settings”, then turn the switch on.",
         ) {
             IOSRow(
                 "Open App Info", Icons.Filled.Info, IOSColors.Gray, chevron = true, divider = false,
@@ -205,7 +214,7 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
 
         IOSSection(
             header = "STATUS BAR",
-            footer = "Draws an iOS status bar over the real one in every app. Swipe down on its left side to see your notifications.",
+            footer = "Draws an iOS status bar over the real one in every app.",
         ) {
             IOSRow("iOS Status Bar", Icons.Filled.SignalCellularAlt, IOSColors.Green, trailing = {
                 IOSSwitch(statusBar) { Prefs.setStatusBarEnabled(it) }
@@ -231,6 +240,23 @@ fun SetupScreen(refreshTick: Int, onRefresh: () -> Unit) {
                 onClick = {
                     val service = IOSAccessibilityService.instance
                     if (service != null && serviceRunning) service.showControlCenter()
+                    else Toast.makeText(context, "Turn on Status Bar & Control Center first", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
+        IOSSection(
+            header = "NOTIFICATION CENTER",
+            footer = "Swipe down from the top-left corner to see your notifications iPhone-style. Turn this off to get your phone's own notification shade there instead.",
+        ) {
+            IOSRow("Notification Center", Icons.Filled.Notifications, IOSColors.Red, trailing = {
+                IOSSwitch(notificationCenter) { Prefs.setNotificationCenterEnabled(it) }
+            })
+            IOSRow(
+                "Try Notification Center", titleColor = IOSColors.Blue, divider = false,
+                onClick = {
+                    val service = IOSAccessibilityService.instance
+                    if (service != null && serviceRunning) service.showNotificationCenter()
                     else Toast.makeText(context, "Turn on Status Bar & Control Center first", Toast.LENGTH_SHORT).show()
                 },
             )

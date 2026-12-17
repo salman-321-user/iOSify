@@ -122,6 +122,19 @@ object AppRepository {
         }.sortedBy { it.label.lowercase() }
     }
 
+    private val packageIcons = ConcurrentHashMap<String, ImageBitmap>()
+
+    /** iOS-shaped icon for any package, including ones without a home screen icon. */
+    fun iconForPackage(context: Context, pkg: String): ImageBitmap? {
+        _apps.value.firstOrNull { it.component.packageName == pkg }?.let { return it.icon }
+        packageIcons[pkg]?.let { return it }
+        return runCatching {
+            val size = (64 * context.resources.displayMetrics.density).toInt().coerceIn(96, 192)
+            renderIcon(context.packageManager.getApplicationIcon(pkg), size, squircleAndroidPath(size.toFloat()))
+                .asImageBitmap()
+        }.getOrNull()?.also { packageIcons[pkg] = it }
+    }
+
     /** Draws an icon full-bleed (adaptive icons unmasked, legacy ones on white) and cuts it to a squircle. */
     private fun renderIcon(d: Drawable, size: Int, mask: Path): Bitmap {
         val content = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

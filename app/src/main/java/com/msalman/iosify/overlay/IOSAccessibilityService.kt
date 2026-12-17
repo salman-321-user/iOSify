@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +36,7 @@ import com.msalman.iosify.data.AppRepository
 import com.msalman.iosify.data.BarStyle
 import com.msalman.iosify.data.Prefs
 import com.msalman.iosify.launcher.LauncherActivity
+import com.msalman.iosify.notifications.NotificationCenter
 import com.msalman.iosify.ui.ios.IOSStatusBar
 import com.msalman.iosify.ui.ios.statusBarHeightPx
 import kotlinx.coroutines.MainScope
@@ -74,9 +76,9 @@ class IOSAccessibilityService : AccessibilityService() {
 
     private var statusView: View? = null
     private var statusOwner: OverlayOwner? = null
-    private var ccView: View? = null
-    private var ccOwner: OverlayOwner? = null
-    private var ccOpenedAt = 0L
+    private var panelView: View? = null
+    private var panelOwner: OverlayOwner? = null
+    private var panelOpenedAt = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -110,8 +112,8 @@ class IOSAccessibilityService : AccessibilityService() {
         } else {
             onLauncher.value = false
         }
-        // Switching apps (e.g. pressing Home) closes Control Center.
-        if (ccView != null && SystemClock.uptimeMillis() - ccOpenedAt > 600) hideControlCenter()
+        // Switching apps (e.g. pressing Home) closes Control Center and Notification Center.
+        if (panelView != null && SystemClock.uptimeMillis() - panelOpenedAt > 600) hidePanel()
     }
 
     override fun onInterrupt() = Unit
@@ -133,7 +135,7 @@ class IOSAccessibilityService : AccessibilityService() {
     }
 
     private fun tearDown() {
-        removeControlCenterNow()
+        removePanelNow()
         removeStatusWindow()
         instance = null
         running.value = false
@@ -172,7 +174,7 @@ class IOSAccessibilityService : AccessibilityService() {
         }
         val owner = OverlayOwner()
         val view = createOverlayView(this, owner) {
-            StatusOverlay(onLauncher, onPullRight = ::showControlCenter, onPullLeft = ::openNotifications)
+            StatusOverlay(onLauncher, onPullRight = ::showControlCenter, onPullLeft = ::onPullLeft)
         }
         try {
             wm.addView(view, params)
@@ -190,18 +192,28 @@ class IOSAccessibilityService : AccessibilityService() {
         statusOwner = null
     }
 
-    private fun openNotifications() {
-        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    /** Swiping down on the left opens the iOS Notification Center, or the phone's own shade if it's turned off. */
+    private fun onPullLeft() {
+        if (Prefs.notificationCenterEnabled.value) showNotificationCenter()
+        else performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
     }
 
-    fun showControlCenter() {
-        if (ccView != null || !::wm.isInitialized) return
+    fun showControlCenter() = showPanel { blurred, close ->
+        val actions = remember { ControlActions(this) }
+        ControlCenter(actions, blurred, close)
+    }
+
+    fun showNotificationCenter() = showPanel { blurred, close -> NotificationCenter(blurred, close) }
+
+    /**
+     * Control Center and Notification Center are full-screen panels in their own overlay window,
+     * one at a time, with the screen behind blurred where the phone supports it (Android 12+).
+     */
+    private fun showPanel(content: @Composable (blurred: Boolean, close: () -> Unit) -> Unit) {
+        if (panelView != null || !::wm.isInitialized) return
         val blur = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         val owner = OverlayOwner()
-        val actions = ControlActions(this)
-        val view = createOverlayView(this, owner) {
-            ControlCenter(actions, blurred = blur, onClosed = ::hideControlCenter)
-        }
+        val view = createOverlayView(this, owner) { content(blur, ::hidePanel) }
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -219,27 +231,26 @@ class IOSAccessibilityService : AccessibilityService() {
         }
         try {
             wm.addView(view, params)
-            ccView = view
-            ccOwner = owner
-            ccOpenedAt = SystemClock.uptimeMillis()
+            panelView = view
+            panelOwner = owner
+            panelOpenedAt = SystemClock.uptimeMillis()
         } catch (_: Exception) {
             owner.destroy()
         }
     }
 
     /** Removal is posted so it never happens in the middle of the window's own frame. */
-    fun hideControlCenter() {
-        main.post { removeControlCenterNow() }
+    fun hidePanel() {
+        main.post { removePanelNow() }
     }
 
-    private fun removeControlCenterNow() {
-        ccView?.let { runCatching { wm.removeViewImmediate(it) } }
-        ccView = null
-        ccOwner?.destroy()
-        ccOwner = null
+    private fun removePanelNow() {
+        panelView?.let { runCatching { wm.removeViewImmediate(it) } }
+        panelView = null
+        panelOwner?.destroy()
+        panelOwner = null
     }
 }
-
 /**
  * The overlay over the real status bar. Swiping down on its right part opens Control Center, on the
  * left part the notification shade, as on iOS. Nothing is drawn on our own home screen, which has

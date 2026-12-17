@@ -15,6 +15,7 @@ object Prefs {
     private const val K_STATUS = "status_bar"
     private const val K_STYLE = "bar_style"
     private const val K_CC = "control_center"
+    private const val K_NC = "notification_center"
     private const val K_HOME = "home"
     private const val K_DOCK = "dock"
     private const val K_RECENT = "recent"
@@ -26,6 +27,7 @@ object Prefs {
     val statusBarEnabled = MutableStateFlow(true)
     val barStyle = MutableStateFlow(BarStyle.DARK)
     val controlCenterEnabled = MutableStateFlow(true)
+    val notificationCenterEnabled = MutableStateFlow(true)
 
     /** Apps on the home screen pages, in order. Apps not listed here live only in the App Library. */
     val homeKeys = MutableStateFlow<List<String>>(emptyList())
@@ -44,6 +46,7 @@ object Prefs {
         barStyle.value = runCatching { BarStyle.valueOf(p.getString(K_STYLE, null) ?: "DARK") }
             .getOrDefault(BarStyle.DARK)
         controlCenterEnabled.value = p.getBoolean(K_CC, true)
+        notificationCenterEnabled.value = p.getBoolean(K_NC, true)
         homeKeys.value = p.getString(K_HOME, null).splitKeys()
         dockKeys.value = p.getString(K_DOCK, null).splitKeys()
         recentKeys.value = p.getString(K_RECENT, null).splitKeys()
@@ -68,6 +71,11 @@ object Prefs {
     fun setControlCenterEnabled(value: Boolean) {
         controlCenterEnabled.value = value
         sp?.edit { putBoolean(K_CC, value) }
+    }
+
+    fun setNotificationCenterEnabled(value: Boolean) {
+        notificationCenterEnabled.value = value
+        sp?.edit { putBoolean(K_NC, value) }
     }
 
     private fun setHome(list: List<String>) {

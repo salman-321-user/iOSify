@@ -2,5 +2,6 @@
     <string name="app_name">iOSify</string>
     <string name="launcher_name">iOSify Home</string>
     <string name="accessibility_label">iOSify Status Bar &amp; Control Center</string>
+    <string name="notification_listener_label">iOSify Notification Center</string>
     <string name="accessibility_description">Shows an iOS-style status bar over every app and opens the iOS-style Control Center when you swipe down from the top-right corner. iOSify only listens for app switches and never reads what is on your screen.</string>
 </resources>
