@@ -67,18 +67,6 @@ object IOSColors {
     val Teal = Color(0xFF30B0C7)
 }
 
-data class IOSPalette(
-    val groupedBackground: Color,
-    val cell: Color,
-    val label: Color,
-    val secondaryLabel: Color,
-    val separator: Color,
-)
-
-val LightPalette = IOSPalette(Color(0xFFF2F2F7), Color.White, Color.Black, Color(0xFF8A8A8E), Color(0xFFC6C6C8))
-val DarkPalette = IOSPalette(Color.Black, Color(0xFF1C1C1E), Color.White, Color(0xFF8D8D93), Color(0xFF38383A))
-val LocalIOSPalette = staticCompositionLocalOf { LightPalette }
-
 /** Clickable that shrinks slightly while pressed, the way iOS buttons and tiles react. */
 @Composable
 fun Modifier.bouncyClick(enabled: Boolean = true, onClick: () -> Unit): Modifier {
@@ -88,114 +76,6 @@ fun Modifier.bouncyClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .clickable(source, indication = null, enabled = enabled, onClick = onClick)
-}
-
-@Composable
-fun IOSSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val offset by animateDpAsState(
-        if (checked) 20.dp else 0.dp,
-        spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "thumb",
-    )
-    val track by animateColorAsState(if (checked) IOSColors.Green else Color(0x29787880), label = "track")
-    Box(
-        Modifier
-            .size(width = 51.dp, height = 31.dp)
-            .clip(RoundedCornerShape(50))
-            .background(track)
-            .clickable(remember { MutableInteractionSource() }, indication = null) { onCheckedChange(!checked) }
-            .padding(2.dp)
-    ) {
-        Box(
-            Modifier
-                .offset(x = offset)
-                .size(27.dp)
-                .shadow(3.dp, CircleShape)
-                .background(Color.White, CircleShape)
-        )
-    }
-}
-
-@Composable
-fun IOSSection(
-    header: String? = null,
-    footer: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val palette = LocalIOSPalette.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (header != null) {
-            Text(
-                header, color = palette.secondaryLabel, fontSize = 13.sp,
-                modifier = Modifier.padding(start = 16.dp, bottom = 7.dp, top = 22.dp),
-            )
-        } else {
-            Spacer(Modifier.height(30.dp))
-        }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.cell), content = content)
-        if (footer != null) {
-            Text(
-                footer, color = palette.secondaryLabel, fontSize = 13.sp, lineHeight = 17.sp,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp),
-            )
-        }
-    }
-}
-
-/** One Settings-style row: coloured icon tile, title, optional value text or trailing control, chevron. */
-@Composable
-fun IOSRow(
-    title: String,
-    icon: ImageVector? = null,
-    iconBackground: Color = IOSColors.Gray,
-    value: String? = null,
-    valueColor: Color? = null,
-    titleColor: Color? = null,
-    chevron: Boolean = false,
-    divider: Boolean = true,
-    onClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val palette = LocalIOSPalette.current
-    Column {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 46.dp)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(start = 16.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) {
-                Box(
-                    Modifier.size(29.dp).clip(RoundedCornerShape(7.dp)).background(iconBackground),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
-                }
-                Spacer(Modifier.width(14.dp))
-            }
-            Text(title, color = titleColor ?: palette.label, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            if (value != null) {
-                Text(value, color = valueColor ?: palette.secondaryLabel, fontSize = 17.sp)
-            }
-            trailing?.invoke()
-            if (chevron) {
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
-                    tint = palette.secondaryLabel.copy(alpha = 0.6f), modifier = Modifier.size(24.dp),
-                )
-            }
-        }
-        if (divider) {
-            Box(
-                Modifier
-                    .padding(start = if (icon != null) 59.dp else 16.dp)
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(palette.separator)
-            )
-        }
-    }
 }
 
 data class AlertButton(

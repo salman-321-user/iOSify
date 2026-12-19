@@ -79,7 +79,8 @@ fun AppIcon(
     onRemove: (() -> Unit)? = null,
     onDragStart: ((pointer: Offset, iconTopLeft: Offset) -> Unit)? = null,
 ) {
-    var bounds by remember { mutableStateOf(Rect.Zero) }
+    // A plain holder, not Compose state: it changes every frame while pages scroll and nothing redraws from it.
+    val boundsRef = remember { arrayOf(Rect.Zero) }
     val dragStart by rememberUpdatedState(onDragStart)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -102,14 +103,14 @@ fun AppIcon(
         Box(
             Modifier
                 .size(iconSize)
-                .onGloballyPositioned { bounds = it.boundsInWindow() }
+                .onGloballyPositioned { boundsRef[0] = it.boundsInWindow() }
                 .then(
                     if (onDragStart == null) Modifier
                     else Modifier.pointerInput(editMode) {
                         // Only the start is detected here; the home screen follows the finger from then
                         // on, so the drag survives this icon moving to another page.
                         val start: (Offset) -> Unit = { local ->
-                            dragStart?.invoke(bounds.topLeft + local, bounds.topLeft)
+                            dragStart?.invoke(boundsRef[0].topLeft + local, boundsRef[0].topLeft)
                         }
                         if (editMode) {
                             detectDragGestures(onDragStart = start) { _, _ -> }
@@ -126,11 +127,11 @@ fun AppIcon(
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = null,
-                    onClick = { if (!editMode) onClick(bounds) },
+                    onClick = { if (!editMode) onClick(boundsRef[0]) },
                     onLongClick = {
                         if (!editMode) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongPress(bounds)
+                            onLongPress(boundsRef[0])
                         }
                     },
                 )

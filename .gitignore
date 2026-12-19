@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Release signing (kept outside git)
+keystore.properties
+*.jks
+*.keystore

@@ -5,17 +5,13 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 
-enum class BarStyle { DARK, LIGHT }
-
 /**
  * App settings and the home screen layout. The launcher and the accessibility service run in the
  * same process, so both read these flows directly and see every change at once.
  */
 object Prefs {
-    private const val K_STATUS = "status_bar"
-    private const val K_STYLE = "bar_style"
-    private const val K_CC = "control_center"
-    private const val K_NC = "notification_center"
+    private const val K_MODE = "iphone_mode"
+    private const val K_WALLPAPER = "wallpaper"
     private const val K_HOME = "home"
     private const val K_DOCK = "dock"
     private const val K_RECENT = "recent"
@@ -24,10 +20,9 @@ object Prefs {
 
     private var sp: SharedPreferences? = null
 
-    val statusBarEnabled = MutableStateFlow(true)
-    val barStyle = MutableStateFlow(BarStyle.DARK)
-    val controlCenterEnabled = MutableStateFlow(true)
-    val notificationCenterEnabled = MutableStateFlow(true)
+    /** The one switch: true while the phone is converted to the iPhone look. */
+    val iphoneMode = MutableStateFlow(false)
+    val wallpaperIndex = MutableStateFlow(0)
 
     /** Apps on the home screen pages, in order. Apps not listed here live only in the App Library. */
     val homeKeys = MutableStateFlow<List<String>>(emptyList())
@@ -42,11 +37,8 @@ object Prefs {
         if (sp != null) return
         val p = context.applicationContext.getSharedPreferences("iosify", Context.MODE_PRIVATE)
         sp = p
-        statusBarEnabled.value = p.getBoolean(K_STATUS, true)
-        barStyle.value = runCatching { BarStyle.valueOf(p.getString(K_STYLE, null) ?: "DARK") }
-            .getOrDefault(BarStyle.DARK)
-        controlCenterEnabled.value = p.getBoolean(K_CC, true)
-        notificationCenterEnabled.value = p.getBoolean(K_NC, true)
+        iphoneMode.value = p.getBoolean(K_MODE, false)
+        wallpaperIndex.value = p.getInt(K_WALLPAPER, 0)
         homeKeys.value = p.getString(K_HOME, null).splitKeys()
         dockKeys.value = p.getString(K_DOCK, null).splitKeys()
         recentKeys.value = p.getString(K_RECENT, null).splitKeys()
@@ -58,24 +50,14 @@ object Prefs {
 
     private fun putList(key: String, list: Collection<String>) = sp?.edit { putString(key, list.joinToString("\n")) }
 
-    fun setStatusBarEnabled(value: Boolean) {
-        statusBarEnabled.value = value
-        sp?.edit { putBoolean(K_STATUS, value) }
+    fun setIphoneMode(value: Boolean) {
+        iphoneMode.value = value
+        sp?.edit { putBoolean(K_MODE, value) }
     }
 
-    fun setBarStyle(value: BarStyle) {
-        barStyle.value = value
-        sp?.edit { putString(K_STYLE, value.name) }
-    }
-
-    fun setControlCenterEnabled(value: Boolean) {
-        controlCenterEnabled.value = value
-        sp?.edit { putBoolean(K_CC, value) }
-    }
-
-    fun setNotificationCenterEnabled(value: Boolean) {
-        notificationCenterEnabled.value = value
-        sp?.edit { putBoolean(K_NC, value) }
+    fun setWallpaperIndex(value: Int) {
+        wallpaperIndex.value = value
+        sp?.edit { putInt(K_WALLPAPER, value) }
     }
 
     private fun setHome(list: List<String>) {

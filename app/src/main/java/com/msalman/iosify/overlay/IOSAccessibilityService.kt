@@ -33,7 +33,6 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.msalman.iosify.data.AppRepository
-import com.msalman.iosify.data.BarStyle
 import com.msalman.iosify.data.Prefs
 import com.msalman.iosify.launcher.LauncherActivity
 import com.msalman.iosify.notifications.NotificationCenter
@@ -94,8 +93,7 @@ class IOSAccessibilityService : AccessibilityService() {
             }
         }
         scope.launch {
-            combine(Prefs.statusBarEnabled, Prefs.controlCenterEnabled) { bar, cc -> bar to cc }
-                .collect { updateStatusWindow() }
+            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeStatusWindow() } }
         }
     }
 
@@ -141,30 +139,28 @@ class IOSAccessibilityService : AccessibilityService() {
         running.value = false
     }
 
-    /**
-     * With the iOS bar on, a full-width window covers the real status bar. With only Control Center
-     * on, an invisible strip in the top-right corner catches the swipe.
-     */
+    /** "Back to Android": removes every overlay and switches this service off. */
+    fun turnOff() {
+        tearDown()
+        runCatching { disableSelf() }
+    }
+
+    /** A full-width window over the real status bar: draws the iOS bar and catches the pull-down swipes. */
     private fun updateStatusWindow() {
-        val showBar = Prefs.statusBarEnabled.value
-        val cc = Prefs.controlCenterEnabled.value
-        if (!showBar && !cc) {
-            removeStatusWindow()
-            return
-        }
+        if (!Prefs.iphoneMode.value) return
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         if (landscape) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         val params = WindowManager.LayoutParams(
-            if (showBar) WindowManager.LayoutParams.MATCH_PARENT else (resources.displayMetrics.widthPixels * 0.35f).toInt(),
+            WindowManager.LayoutParams.MATCH_PARENT,
             statusBarHeightPx(this),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             flags,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or (if (showBar) Gravity.START else Gravity.END)
+            gravity = Gravity.TOP or Gravity.START
             coverSystemBars()
         }
         val existing = statusView
@@ -192,11 +188,7 @@ class IOSAccessibilityService : AccessibilityService() {
         statusOwner = null
     }
 
-    /** Swiping down on the left opens the iOS Notification Center, or the phone's own shade if it's turned off. */
-    private fun onPullLeft() {
-        if (Prefs.notificationCenterEnabled.value) showNotificationCenter()
-        else performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-    }
+    private fun onPullLeft() = showNotificationCenter()
 
     fun showControlCenter() = showPanel { blurred, close ->
         val actions = remember { ControlActions(this) }
@@ -210,7 +202,7 @@ class IOSAccessibilityService : AccessibilityService() {
      * one at a time, with the screen behind blurred where the phone supports it (Android 12+).
      */
     private fun showPanel(content: @Composable (blurred: Boolean, close: () -> Unit) -> Unit) {
-        if (panelView != null || !::wm.isInitialized) return
+        if (panelView != null || !::wm.isInitialized || !Prefs.iphoneMode.value) return
         val blur = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         val owner = OverlayOwner()
         val view = createOverlayView(this, owner) { content(blur, ::hidePanel) }
@@ -227,7 +219,7 @@ class IOSAccessibilityService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             coverSystemBars()
-            if (blur && Build.VERSION.SDK_INT >= 31) blurBehindRadius = 90
+            if (blur && Build.VERSION.SDK_INT >= 31) blurBehindRadius = 60
         }
         try {
             wm.addView(view, params)
@@ -258,9 +250,7 @@ class IOSAccessibilityService : AccessibilityService() {
  */
 @Composable
 private fun StatusOverlay(onLauncher: StateFlow<Boolean>, onPullRight: () -> Unit, onPullLeft: () -> Unit) {
-    val showBar by Prefs.statusBarEnabled.collectAsState()
-    val ccEnabled by Prefs.controlCenterEnabled.collectAsState()
-    val style by Prefs.barStyle.collectAsState()
+
     val launcher by onLauncher.collectAsState()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val right by rememberUpdatedState(onPullRight)
@@ -269,11 +259,11 @@ private fun StatusOverlay(onLauncher: StateFlow<Boolean>, onPullRight: () -> Uni
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(showBar, ccEnabled) {
+            .pointerInput(Unit) {
                 val threshold = 28.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val isRight = !showBar || down.position.x > size.width * 0.55f
+                    val isRight = down.position.x > size.width * 0.55f
                     var dy = 0f
                     while (true) {
                         val event = awaitPointerEvent()
@@ -282,17 +272,16 @@ private fun StatusOverlay(onLauncher: StateFlow<Boolean>, onPullRight: () -> Uni
                         dy += change.positionChange().y
                         if (dy > threshold) {
                             change.consume()
-                            if (isRight && ccEnabled) right() else left()
+                            if (isRight) right() else left()
                             break
                         }
                     }
                 }
             }
     ) {
-        if (showBar && !launcher && !landscape) {
-            val dark = style == BarStyle.DARK
-            Box(Modifier.fillMaxSize().background(if (dark) Color.Black else Color.White)) {
-                IOSStatusBar(if (dark) Color.White else Color.Black, Modifier.fillMaxSize())
+        if (!launcher && !landscape) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                IOSStatusBar(Color.White, Modifier.fillMaxSize())
             }
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AirplanemodeActive
+import androidx.compose.material.icons.filled.Airplay
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Calculate
@@ -45,6 +47,8 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,15 +73,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.ui.ios.IOSColors
-import com.msalman.iosify.ui.ios.StatusIcons
+import com.msalman.iosify.ui.ios.BatteryGlyph
+import com.msalman.iosify.ui.ios.SignalGlyph
+import com.msalman.iosify.ui.ios.WifiGlyph
+import com.msalman.iosify.ui.ios.rememberBatteryState
+import com.msalman.iosify.ui.ios.rememberNetState
 import com.msalman.iosify.ui.ios.bouncyClick
 import com.msalman.iosify.ui.ios.pointerSwallow
 import com.msalman.iosify.ui.ios.rememberStatusBarHeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val ModuleColor = Color.White.copy(alpha = 0.14f)
-private val OffCircle = Color.White.copy(alpha = 0.22f)
+// Over a blurred screen iOS tiles are dark glass; without blur (older phones) they need to be lighter to show.
+private val LocalModuleColor = staticCompositionLocalOf { Color.White.copy(alpha = 0.14f) }
+private val ModuleColor: Color @Composable get() = LocalModuleColor.current
+private val OffCircle = Color.White.copy(alpha = 0.2f)
 private val ModuleShape = RoundedCornerShape(22.dp)
 
 @Composable
@@ -91,7 +101,7 @@ fun ControlCenter(actions: ControlActions, blurred: Boolean, onClosed: () -> Uni
     // Settings can change behind our back (e.g. in a panel we opened), so re-read them every second.
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000)
+            delay(1500)
             tick++
         }
     }
@@ -121,6 +131,9 @@ fun ControlCenter(actions: ControlActions, blurred: Boolean, onClosed: () -> Uni
 
     val p = progress.value
     val statusH = rememberStatusBarHeight()
+    CompositionLocalProvider(
+        LocalModuleColor provides if (blurred) Color.Black.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.14f)
+    ) {
     Box(
         Modifier
             .fillMaxSize()
@@ -147,16 +160,7 @@ fun ControlCenter(actions: ControlActions, blurred: Boolean, onClosed: () -> Uni
                     transformOrigin = TransformOrigin(1f, 0f)
                 }
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    state.carrier, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                StatusIcons(Color.White, showPercent = true)
-            }
+            HeaderRow(state.carrier)
 
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val gap = 14.dp
@@ -233,6 +237,35 @@ fun ControlCenter(actions: ControlActions, blurred: Boolean, onClosed: () -> Uni
             }
         }
     }
+    }
+}
+
+/** Like iOS: signal, carrier and Wi-Fi on the left, battery percentage on the right. */
+@Composable
+private fun HeaderRow(carrier: String) {
+    val net by rememberNetState()
+    val battery by rememberBatteryState()
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (net.hasSim) {
+            SignalGlyph(net.cellLevel, Color.White)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            carrier.ifBlank { net.carrier }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (net.wifi) {
+            Spacer(Modifier.width(6.dp))
+            WifiGlyph(net.wifiLevel, Color.White)
+        }
+        Spacer(Modifier.weight(1f))
+        Text("${battery.level}%", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(6.dp))
+        BatteryGlyph(battery, Color.White)
+    }
 }
 
 /** Translucent tile background. It swallows taps so tapping a tile's empty area doesn't close Control Center. */
@@ -261,13 +294,18 @@ private fun CircleToggle(icon: ImageVector, active: Boolean, color: Color, diame
 @Composable
 private fun MediaModule(size: Dp, playing: Boolean, onKey: (Int) -> Unit) {
     Module(size, size) {
-        Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Icon(
+            Icons.Filled.Airplay, contentDescription = null, tint = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(20.dp),
+        )
+        Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f))
             Text(
                 if (playing) "Playing" else "Not Playing",
-                color = Color.White.copy(alpha = if (playing) 1f else 0.6f),
+                color = Color.White.copy(alpha = if (playing) 1f else 0.75f),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             )
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -279,7 +317,7 @@ private fun MediaModule(size: Dp, playing: Boolean, onKey: (Int) -> Unit) {
                 }
                 PlainIconButton(Icons.Filled.SkipNext, 30.dp) { onKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
             }
-            Spacer(Modifier.weight(0.6f))
+            Spacer(Modifier.weight(0.8f))
         }
     }
 }

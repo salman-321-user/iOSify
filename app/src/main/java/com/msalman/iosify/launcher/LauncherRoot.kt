@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -61,7 +62,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -304,7 +304,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
 
     val overlayOpen = menu != null || spotlight || folder != null
     val dim by animateFloatAsState(if (overlayOpen) 1f else 0f, tween(260), label = "dim")
-    LaunchedEffect(overlayOpen) { setWindowBlur(if (overlayOpen) 80 else 0) }
+    LaunchedEffect(overlayOpen) { setWindowBlur(if (overlayOpen) 50 else 0) }
 
     Box(
         Modifier
@@ -346,7 +346,6 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                     scaleX = s
                     scaleY = s
                 }
-                .then(if (Build.VERSION.SDK_INT >= 31 && dim > 0f) Modifier.blur((28 * dim).dp) else Modifier)
         ) {
             IOSStatusBar(Color.White, Modifier.height(statusH))
             Box(Modifier.fillMaxWidth().height(TopRowHeight).padding(horizontal = 16.dp)) {
@@ -623,7 +622,8 @@ private fun Dock(
             .height(iconSize + 30.dp)
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .clip(RoundedCornerShape(34.dp))
-            .background(Color.White.copy(alpha = 0.24f)),
+            .background(Color.White.copy(alpha = 0.24f))
+            .border(0.8.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(34.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Row(
