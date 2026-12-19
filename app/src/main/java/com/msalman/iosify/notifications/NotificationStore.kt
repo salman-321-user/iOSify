@@ -2,6 +2,7 @@ package com.msalman.iosify.notifications
 
 import android.app.ActivityOptions
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -109,6 +110,30 @@ object NotificationStore {
         }.getOrNull()
         largeIconCache[s.key] = s.postTime to icon
         return icon
+    }
+
+    /** What each notification last alerted with, so edits and "alert once" updates don't pop up again. */
+    private val alerted = ConcurrentHashMap<String, String>()
+
+    /**
+     * Returns the banner to show for a newly posted notification, or null when iOS wouldn't show one:
+     * silent or ongoing notifications, group summaries, repeats of what was already shown, or while
+     * Do Not Disturb is on.
+     */
+    fun bannerFor(context: Context, s: StatusBarNotification, importance: Int, dndOff: Boolean): NotifItem? {
+        val n = s.notification
+        if (s.isOngoing || s.packageName == context.packageName) return null
+        if (n.flags.has(Notification.FLAG_FOREGROUND_SERVICE) || n.flags.has(Notification.FLAG_GROUP_SUMMARY)) return null
+        if (importance in 0 until NotificationManager.IMPORTANCE_DEFAULT) return null
+        val item = toItem(context, s) ?: return null
+        val content = item.title + "\n" + item.text
+        val previous = alerted.put(s.key, content)
+        if (previous != null && (previous == content || n.flags.has(Notification.FLAG_ONLY_ALERT_ONCE))) return null
+        return if (dndOff) item else null
+    }
+
+    fun forget(key: String) {
+        alerted.remove(key)
     }
 
     /** Opens what the notification points to, the way tapping it in the system shade would. */

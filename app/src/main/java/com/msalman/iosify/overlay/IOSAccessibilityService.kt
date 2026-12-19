@@ -35,7 +35,10 @@ import androidx.compose.ui.unit.dp
 import com.msalman.iosify.data.AppRepository
 import com.msalman.iosify.data.Prefs
 import com.msalman.iosify.launcher.LauncherActivity
+import com.msalman.iosify.notifications.NotifItem
+import com.msalman.iosify.notifications.NotificationBanner
 import com.msalman.iosify.notifications.NotificationCenter
+import com.msalman.iosify.notifications.NotificationStore
 import com.msalman.iosify.ui.ios.IOSStatusBar
 import com.msalman.iosify.ui.ios.statusBarHeightPx
 import kotlinx.coroutines.MainScope
@@ -78,6 +81,9 @@ class IOSAccessibilityService : AccessibilityService() {
     private var panelView: View? = null
     private var panelOwner: OverlayOwner? = null
     private var panelOpenedAt = 0L
+    private var bannerView: View? = null
+    private var bannerOwner: OverlayOwner? = null
+    private val bannerItem = MutableStateFlow<NotifItem?>(null)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -93,7 +99,7 @@ class IOSAccessibilityService : AccessibilityService() {
             }
         }
         scope.launch {
-            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeStatusWindow() } }
+            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeBannerNow(); removeStatusWindow() } }
         }
     }
 
@@ -134,6 +140,7 @@ class IOSAccessibilityService : AccessibilityService() {
 
     private fun tearDown() {
         removePanelNow()
+        removeBannerNow()
         removeStatusWindow()
         instance = null
         running.value = false
@@ -203,6 +210,7 @@ class IOSAccessibilityService : AccessibilityService() {
      */
     private fun showPanel(content: @Composable (blurred: Boolean, close: () -> Unit) -> Unit) {
         if (panelView != null || !::wm.isInitialized || !Prefs.iphoneMode.value) return
+        removeBannerNow()
         val blur = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
         val owner = OverlayOwner()
         val view = createOverlayView(this, owner) { content(blur, ::hidePanel) }
@@ -229,6 +237,54 @@ class IOSAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             owner.destroy()
         }
+    }
+
+    /**
+     * Shows an iOS banner for a new notification, in a small window across the top of the screen.
+     * A banner already on screen just switches to the newer notification.
+     */
+    fun showBanner(item: NotifItem) {
+        if (!::wm.isInitialized || !Prefs.iphoneMode.value || panelView != null) return
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return
+        bannerItem.value = item
+        if (bannerView != null) return
+        val owner = OverlayOwner()
+        val view = createOverlayView(this, owner) {
+            NotificationBanner(
+                bannerItem,
+                onOpen = { NotificationStore.open(this, it) },
+                onExpand = ::showNotificationCenter,
+                onGone = { shown -> if (bannerItem.value?.key == shown.key) main.post { removeBannerNow() } },
+            )
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            coverSystemBars()
+        }
+        try {
+            wm.addView(view, params)
+            bannerView = view
+            bannerOwner = owner
+        } catch (_: Exception) {
+            owner.destroy()
+        }
+    }
+
+    private fun removeBannerNow() {
+        bannerView?.let { runCatching { wm.removeViewImmediate(it) } }
+        bannerView = null
+        bannerOwner?.destroy()
+        bannerOwner = null
+        bannerItem.value = null
     }
 
     /** Removal is posted so it never happens in the middle of the window's own frame. */

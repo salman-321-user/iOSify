@@ -74,9 +74,9 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sign
 
-private val CardColor = Color(0xE6F4F4F7)
+internal val CardColor = Color(0xE6F4F4F7)
 private val CardShape = RoundedCornerShape(22.dp)
-private val SecondaryText = Color(0xFF6C6C70)
+internal val SecondaryText = Color(0xFF6C6C70)
 
 private fun relativeTime(time: Long, now: Long): String {
     val diff = now - time
@@ -370,7 +370,7 @@ private fun NotificationCard(
 }
 
 @Composable
-private fun NotificationAvatar(item: NotifItem) {
+internal fun NotificationAvatar(item: NotifItem) {
     Box(Modifier.size(40.dp)) {
         when {
             item.largeIcon != null -> {
