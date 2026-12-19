@@ -1,7 +1,18 @@
 package com.msalman.iosify.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.IntentFilter
+import android.provider.MediaStore
+import android.telecom.TelecomManager
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
+import com.msalman.iosify.wallpaper.WallpaperMaker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -85,6 +96,13 @@ class IOSAccessibilityService : AccessibilityService() {
     private var bannerOwner: OverlayOwner? = null
     private val bannerItem = MutableStateFlow<NotifItem?>(null)
 
+    private var lockView: View? = null
+    private var lockOwner: OverlayOwner? = null
+    private val lockLocked = MutableStateFlow(true)
+    private val lockWallpaper = MutableStateFlow<ImageBitmap?>(null)
+    private var screenReceiver: BroadcastReceiver? = null
+    private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -98,8 +116,19 @@ class IOSAccessibilityService : AccessibilityService() {
                 getSystemService(InputMethodManager::class.java).enabledInputMethodList.forEach { add(it.packageName) }
             }
         }
+        // Keep a half-size copy of the chosen wallpaper ready for the lock screen.
         scope.launch {
-            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeBannerNow(); removeStatusWindow() } }
+            Prefs.wallpaperIndex.collect { index ->
+                lockWallpaper.value = withContext(Dispatchers.Default) {
+                    val m = resources.displayMetrics
+                    val preset = WallpaperMaker.presets.getOrElse(index) { WallpaperMaker.presets[0] }
+                    runCatching { WallpaperMaker.render(m.widthPixels / 2, m.heightPixels / 2, preset).asImageBitmap() }.getOrNull()
+                }
+            }
+        }
+        registerScreenReceiver()
+        scope.launch {
+            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeBannerNow(); removeLockNow(); removeStatusWindow() } }
         }
     }
 
@@ -108,6 +137,8 @@ class IOSAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg in ignoredPackages) return
         val cls = event.className?.toString().orEmpty()
+        // A call or alarm appearing over the lock screen must never be hidden behind ours.
+        if (lockView != null && showsOverLockScreen(pkg, cls)) removeLockNow()
         if (pkg == packageName) {
             // Our own screens: only the home screen draws its own status bar.
             if (cls.startsWith(packageName) || cls.startsWith("com.msalman")) {
@@ -141,6 +172,9 @@ class IOSAccessibilityService : AccessibilityService() {
     private fun tearDown() {
         removePanelNow()
         removeBannerNow()
+        removeLockNow()
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
         removeStatusWindow()
         instance = null
         running.value = false
@@ -244,7 +278,7 @@ class IOSAccessibilityService : AccessibilityService() {
      * A banner already on screen just switches to the newer notification.
      */
     fun showBanner(item: NotifItem) {
-        if (!::wm.isInitialized || !Prefs.iphoneMode.value || panelView != null) return
+        if (!::wm.isInitialized || !Prefs.iphoneMode.value || panelView != null || lockView != null) return
         if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return
         bannerItem.value = item
         if (bannerView != null) return
@@ -277,6 +311,94 @@ class IOSAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             owner.destroy()
         }
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    // Put the lock screen up while the screen is off, so it's already there on wake.
+                    Intent.ACTION_SCREEN_OFF -> showLock()
+                    Intent.ACTION_SCREEN_ON -> lockLocked.value = keyguard?.isKeyguardLocked ?: true
+                    Intent.ACTION_USER_PRESENT -> lockLocked.value = false
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiver = receiver
+    }
+
+    /** Incoming calls and ringing alarms are shown on top of the lock screen by Android. */
+    private fun showsOverLockScreen(pkg: String, cls: String): Boolean {
+        val dialer = runCatching { getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull()
+        return pkg == dialer || pkg.contains("incallui", true) || pkg.contains("deskclock", true) ||
+            cls.contains("InCall", true) || cls.contains("Alarm", true)
+    }
+
+    private fun showLock() {
+        if (!::wm.isInitialized || !Prefs.iphoneMode.value || lockView != null) return
+        removePanelNow()
+        removeBannerNow()
+        lockLocked.value = true
+        val owner = OverlayOwner()
+        val actions = ControlActions(this)
+        val view = createOverlayView(this, owner) {
+            LockScreen(lockWallpaper, lockLocked, actions, onUnlock = ::unlock, onCamera = ::openCameraFromLock)
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.OPAQUE,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            coverSystemBars()
+        }
+        try {
+            wm.addView(view, params)
+            lockView = view
+            lockOwner = owner
+        } catch (_: Exception) {
+            owner.destroy()
+        }
+    }
+
+    /** Swiped up: if Android's lock is still on, ask it for the PIN/fingerprint, then remove ours. */
+    private fun unlock() {
+        if (keyguard?.isKeyguardLocked == true) {
+            runCatching {
+                startActivity(
+                    Intent(this, UnlockActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                )
+            }
+        }
+        main.postDelayed({ removeLockNow() }, 120)
+    }
+
+    private fun openCameraFromLock() {
+        val secure = keyguard?.isKeyguardLocked == true
+        val intent = Intent(
+            if (secure) MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE else MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }
+        main.postDelayed({ removeLockNow() }, 150)
+    }
+
+    private fun removeLockNow() {
+        lockView?.let { runCatching { wm.removeViewImmediate(it) } }
+        lockView = null
+        lockOwner?.destroy()
+        lockOwner = null
     }
 
     private fun removeBannerNow() {

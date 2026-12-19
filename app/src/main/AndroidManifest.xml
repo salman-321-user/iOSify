@@ -104,6 +104,16 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!-- Shows Android's PIN/fingerprint prompt when the iOS lock screen is swiped up. -->
+        <activity
+            android:name=".overlay.UnlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:taskAffinity="com.msalman.iosify.unlock"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Reads notifications for the iOS Notification Center (needs Notification access). -->
         <service
             android:name=".notifications.IOSNotificationListener"
