@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.ui.ios.IOSColors
+import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.SquircleShape
 import com.msalman.iosify.ui.ios.pointerSwallow
 import com.msalman.iosify.ui.ios.rememberClockText
@@ -74,9 +75,10 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sign
 
-internal val CardColor = Color(0xE6F4F4F7)
+internal val CardColor: Color @Composable get() = LocalIOSLook.current.card
+internal val CardText: Color @Composable get() = LocalIOSLook.current.onCard
 private val CardShape = RoundedCornerShape(22.dp)
-internal val SecondaryText = Color(0xFF6C6C70)
+internal val SecondaryText: Color @Composable get() = LocalIOSLook.current.onCardSecondary
 
 private fun relativeTime(time: Long, now: Long): String {
     val diff = now - time
@@ -346,7 +348,7 @@ private fun NotificationCard(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        item.title.ifEmpty { item.appLabel }, color = Color.Black, fontSize = 15.sp,
+                        item.title.ifEmpty { item.appLabel }, color = CardText, fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -354,7 +356,7 @@ private fun NotificationCard(
                 }
                 if (item.text.isNotEmpty()) {
                     Text(
-                        item.text, color = Color.Black.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 19.sp,
+                        item.text, color = CardText.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 19.sp,
                         maxLines = 4, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -405,7 +407,7 @@ private fun AccessCard(onAllow: () -> Unit) {
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("See Your Notifications Here", color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text("See Your Notifications Here", color = CardText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "Allow iOSify to read notifications so they can appear in Notification Center.",
             color = SecondaryText, fontSize = 14.sp, textAlign = TextAlign.Center,

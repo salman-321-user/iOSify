@@ -61,9 +61,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.R
+import com.msalman.iosify.data.Appearance
 import com.msalman.iosify.data.Prefs
 import com.msalman.iosify.mode.PhoneMode
 import com.msalman.iosify.ui.ios.IOSColors
@@ -290,12 +292,49 @@ private fun ColumnScope.DoneContent(
         "Wallpaper", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(start = 20.dp, bottom = 12.dp),
     )
-    WallpaperCarousel(previews, selected, onSelect)
+    WallpaperCarousel(previews, selected, onSelect, width = 112.dp)
+    Text(
+        "Appearance", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 20.dp, top = 26.dp, bottom = 12.dp),
+    )
+    AppearancePicker()
     Spacer(Modifier.weight(1f))
     BigButton("Go to Home Screen", IOSColors.Blue, Color.White, onClick = onHome)
     Spacer(Modifier.height(10.dp))
     BigButton("Back to Android", CardDark, IOSColors.Red, loading = busy, onClick = onBack)
     Spacer(Modifier.height(20.dp))
+}
+
+/** Light / Dark / Automatic (follows the phone's dark theme), like iOS Display & Brightness. */
+@Composable
+private fun AppearancePicker() {
+    val current by Prefs.appearance.collectAsState()
+    Row(
+        Modifier
+            .padding(horizontal = 20.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardDark)
+            .padding(3.dp)
+    ) {
+        listOf(Appearance.LIGHT to "Light", Appearance.DARK to "Dark", Appearance.AUTO to "Automatic").forEach { (value, label) ->
+            val selected = value == current
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) Color(0xFF636366) else Color.Transparent)
+                    .clickable { Prefs.setAppearance(value) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label, color = Color.White, fontSize = 15.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -311,14 +350,14 @@ private fun Title(title: String, subtitle: String) {
 }
 
 @Composable
-private fun WallpaperCarousel(previews: List<ImageBitmap>?, selected: Int, onSelect: (Int) -> Unit) {
+private fun WallpaperCarousel(previews: List<ImageBitmap>?, selected: Int, onSelect: (Int) -> Unit, width: Dp = 150.dp) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         itemsIndexed(WallpaperMaker.presets) { i, preset ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PhonePreview(previews?.getOrNull(i), i == selected) { onSelect(i) }
+                PhonePreview(previews?.getOrNull(i), i == selected, width) { onSelect(i) }
                 Text(
                     preset.name, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp),
                     color = if (i == selected) Color.White else Secondary,
@@ -329,13 +368,14 @@ private fun WallpaperCarousel(previews: List<ImageBitmap>?, selected: Int, onSel
     }
 }
 
-/** A wallpaper shown as a little iPhone home screen. */
+/** A wallpaper shown as a little iPhone home screen, drawn at [width] (designed at 150dp). */
 @Composable
-private fun PhonePreview(image: ImageBitmap?, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
+private fun PhonePreview(image: ImageBitmap?, selected: Boolean, width: Dp, onClick: () -> Unit) {
+    val f = width / 150.dp
+    val shape = RoundedCornerShape(24.dp * f)
     Box(
         Modifier
-            .width(150.dp)
+            .width(width)
             .aspectRatio(150f / 324f)
             .bouncyClick(onClick = onClick)
             .clip(shape)
@@ -344,17 +384,17 @@ private fun PhonePreview(image: ImageBitmap?, selected: Boolean, onClick: () -> 
     ) {
         if (image != null) Image(image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         Text(
-            "9:41", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp, top = 9.dp),
+            "9:41", color = Color.White, fontSize = 11.sp * f, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp * f, top = 9.dp * f),
         )
         Column(
-            Modifier.align(Alignment.TopCenter).padding(top = 34.dp, start = 14.dp, end = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.align(Alignment.TopCenter).padding(top = 34.dp * f, start = 14.dp * f, end = 14.dp * f),
+            verticalArrangement = Arrangement.spacedBy(12.dp * f),
         ) {
             repeat(4) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp * f)) {
                     repeat(4) {
-                        Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.32f)))
+                        Box(Modifier.size(22.dp * f).clip(RoundedCornerShape(6.dp * f)).background(Color.White.copy(alpha = 0.32f)))
                     }
                 }
             }
@@ -362,18 +402,18 @@ private fun PhonePreview(image: ImageBitmap?, selected: Boolean, onClick: () -> 
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(8.dp)
+                .padding(8.dp * f)
                 .fillMaxWidth()
-                .height(38.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(38.dp * f)
+                .clip(RoundedCornerShape(14.dp * f))
                 .background(Color.White.copy(alpha = 0.26f))
         )
         if (selected) {
             Box(
-                Modifier.align(Alignment.TopEnd).padding(8.dp).size(24.dp).clip(CircleShape).background(IOSColors.Blue),
+                Modifier.align(Alignment.TopEnd).padding(8.dp * f).size(24.dp * f).clip(CircleShape).background(IOSColors.Blue),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp * f))
             }
         }
     }

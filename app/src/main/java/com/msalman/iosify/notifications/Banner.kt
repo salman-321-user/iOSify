@@ -125,7 +125,7 @@ fun NotificationBanner(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        current.title.ifEmpty { current.appLabel }, color = Color.Black, fontSize = 15.sp,
+                        current.title.ifEmpty { current.appLabel }, color = CardText, fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -133,7 +133,7 @@ fun NotificationBanner(
                 }
                 if (current.text.isNotEmpty()) {
                     Text(
-                        current.text, color = Color.Black.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 19.sp,
+                        current.text, color = CardText.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 19.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }

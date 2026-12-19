@@ -88,6 +88,7 @@ data class AlertButton(
 /** iOS alert with stacked buttons. Every button also dismisses it. */
 @Composable
 fun IOSAlert(title: String, message: String?, buttons: List<AlertButton>, onDismiss: () -> Unit) {
+    val look = LocalIOSLook.current
     Box(
         Modifier
             .fillMaxSize()
@@ -96,25 +97,25 @@ fun IOSAlert(title: String, message: String?, buttons: List<AlertButton>, onDism
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.width(270.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xF5F2F2F2)),
+            Modifier.width(270.dp).clip(RoundedCornerShape(14.dp)).background(look.menu),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                title, color = Color.Black, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                title, color = look.onMenu, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 19.dp),
             )
             if (message != null) {
                 Text(
-                    message, color = Color.Black, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 17.sp,
+                    message, color = look.onMenu, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 17.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
                 )
             }
             Spacer(Modifier.height(19.dp))
             buttons.forEach { button ->
-                Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x4D3C3C43)))
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(look.menuDivider))
                 Text(
                     button.text,
-                    color = if (button.destructive) IOSColors.Red else Color(0xFF007AFF),
+                    color = if (button.destructive) IOSColors.Red else IOSColors.Blue,
                     fontSize = 17.sp,
                     fontWeight = if (button.bold) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = TextAlign.Center,

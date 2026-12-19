@@ -9,6 +9,7 @@ import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -58,6 +59,18 @@ object AppRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val iconCache = ConcurrentHashMap<String, Pair<Long, ImageBitmap>>()
     private var reloadJob: Job? = null
+
+    /** Dark mode icons: the app's symbol on a dark background, like iOS 18. */
+    @Volatile
+    private var darkIcons = false
+
+    fun setDarkIcons(dark: Boolean) {
+        if (dark == darkIcons) return
+        darkIcons = dark
+        iconCache.clear()
+        packageIcons.clear()
+        reload()
+    }
     private lateinit var appContext: Context
     private var started = false
 
@@ -139,16 +152,27 @@ object AppRepository {
     private fun renderIcon(d: Drawable, size: Int, mask: Path): Bitmap {
         val content = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(content)
-        c.drawColor(android.graphics.Color.WHITE)
+        val dark = darkIcons
+        if (dark) {
+            c.drawPaint(Paint().apply {
+                shader = LinearGradient(0f, 0f, 0f, size.toFloat(), 0xFF3A3A3C.toInt(), 0xFF111113.toInt(), Shader.TileMode.CLAMP)
+            })
+        } else {
+            c.drawColor(android.graphics.Color.WHITE)
+        }
         if (Build.VERSION.SDK_INT >= 26 && d is AdaptiveIconDrawable) {
             // Adaptive layers are 108dp with the middle 72dp visible, so draw them 1.5x larger.
+            // In dark mode only the symbol layer is drawn, on the dark background.
             val inset = size / 4
-            d.background?.run { setBounds(-inset, -inset, size + inset, size + inset); draw(c) }
+            if (!dark) d.background?.run { setBounds(-inset, -inset, size + inset, size + inset); draw(c) }
             d.foreground?.run { setBounds(-inset, -inset, size + inset, size + inset); draw(c) }
         } else {
+            if (dark) c.drawColor(android.graphics.Color.WHITE)
             val pad = (size * 0.14f).toInt()
             d.setBounds(pad, pad, size - pad, size - pad)
             d.draw(c)
+            // Older icons can't be split into layers, so they're just dimmed.
+            if (dark) c.drawColor(0x59000000)
         }
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

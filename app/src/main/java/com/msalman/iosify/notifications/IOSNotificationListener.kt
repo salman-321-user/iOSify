@@ -24,6 +24,7 @@ class IOSNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        Prefs.init(this)
         AppRepository.start(this)
         NotificationStore.connected.value = true
         refresh()

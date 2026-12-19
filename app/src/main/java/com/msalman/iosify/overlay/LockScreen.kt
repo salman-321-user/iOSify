@@ -57,11 +57,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.notifications.CardColor
+import com.msalman.iosify.notifications.CardText
 import com.msalman.iosify.notifications.NotifItem
 import com.msalman.iosify.notifications.NotificationAvatar
 import com.msalman.iosify.notifications.NotificationStore
 import com.msalman.iosify.notifications.SecondaryText
 import com.msalman.iosify.ui.ios.IOSStatusBar
+import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.bouncyClick
 import com.msalman.iosify.ui.ios.rememberClockText
 import com.msalman.iosify.ui.ios.rememberStatusBarHeight
@@ -134,6 +136,9 @@ fun LockScreen(
             } else {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1A1446), Color(0xFF7A2E8E)))))
             }
+
+            val dim = LocalIOSLook.current.wallpaperDim
+            if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
 
             Column(Modifier.fillMaxSize()) {
                 IOSStatusBar(Color.White, Modifier.height(rememberStatusBarHeight()))
@@ -214,7 +219,7 @@ private fun LockNotification(item: NotifItem, showPreview: Boolean, onClick: () 
         Column(Modifier.weight(1f)) {
             Text(
                 if (showPreview) item.title.ifEmpty { item.appLabel } else item.appLabel,
-                color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                color = CardText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(

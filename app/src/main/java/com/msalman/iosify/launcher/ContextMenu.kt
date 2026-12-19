@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.data.AppEntry
 import com.msalman.iosify.ui.ios.IOSColors
+import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.pointerSwallow
 import kotlin.math.roundToInt
 
@@ -58,6 +59,7 @@ private val MenuWidth = 250.dp
 @Composable
 fun AppContextMenu(target: MenuTarget, items: List<MenuItem>, onDismiss: () -> Unit) {
     val density = LocalDensity.current
+    val look = LocalIOSLook.current
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f)) }
 
@@ -101,12 +103,12 @@ fun AppContextMenu(target: MenuTarget, items: List<MenuItem>, onDismiss: () -> U
                 }
                 .shadow(18.dp, RoundedCornerShape(14.dp))
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xF7EFEFF0))
+                .background(look.menu)
                 .pointerSwallow()
         ) {
             items.forEachIndexed { i, item ->
-                if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x333C3C43)))
-                val tint = if (item.destructive) IOSColors.Red else Color.Black
+                if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(look.menuDivider))
+                val tint = if (item.destructive) IOSColors.Red else look.onMenu
                 Row(
                     Modifier
                         .fillMaxWidth()

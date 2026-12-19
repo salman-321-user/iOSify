@@ -65,11 +65,7 @@ private val LabelStyle = TextStyle(
     shadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 1f), 3f),
 )
 
-/**
- * An app icon with its label. Darkens while pressed, wiggles in edit mode and shows the
- * remove badge there. Click handlers get the icon's window bounds for the launch animation.
- */
-@OptIn(ExperimentalFoundationApi::class)
+/** An app icon with its label. See [IconTile]. */
 @Composable
 fun AppIcon(
     app: AppEntry,
@@ -82,6 +78,35 @@ fun AppIcon(
     onRemove: (() -> Unit)? = null,
     onDragStart: ((pointer: Offset, iconTopLeft: Offset) -> Unit)? = null,
     badge: Int = 0,
+    highlight: Boolean = false,
+) = IconTile(
+    app.key, app.label, iconSize, modifier, showLabel, editMode, onClick, onLongPress, onRemove, onDragStart,
+    badge, highlight,
+) {
+    Image(app.icon, contentDescription = app.label, modifier = Modifier.fillMaxSize())
+}
+
+/**
+ * A home screen icon (an app or a folder) with its label. Darkens while pressed, wiggles in edit
+ * mode and shows the remove badge there, and grows while another icon hovers over it to make a
+ * folder ([highlight]). Click handlers get the icon's window bounds for the launch animation.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun IconTile(
+    key: String,
+    label: String,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+    showLabel: Boolean = true,
+    editMode: Boolean = false,
+    onClick: (Rect) -> Unit,
+    onLongPress: (Rect) -> Unit = {},
+    onRemove: (() -> Unit)? = null,
+    onDragStart: ((pointer: Offset, iconTopLeft: Offset) -> Unit)? = null,
+    badge: Int = 0,
+    highlight: Boolean = false,
+    image: @Composable () -> Unit,
 ) {
     // A plain holder, not Compose state: it changes every frame while pages scroll and nothing redraws from it.
     val boundsRef = remember { arrayOf(Rect.Zero) }
@@ -89,11 +114,18 @@ fun AppIcon(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
-    val scale by animateFloatAsState(if (pressed && !editMode) 0.94f else 1f, label = "iconPress")
+    val scale by animateFloatAsState(
+        when {
+            highlight -> 1.18f
+            pressed && !editMode -> 0.94f
+            else -> 1f
+        },
+        label = "iconPress",
+    )
 
     val rotation = if (editMode) {
         // Each icon gets its own speed so the wiggle doesn't look synchronised.
-        val period = 120 + (app.key.hashCode() and 0x3F)
+        val period = 120 + (key.hashCode() and 0x3F)
         val transition = rememberInfiniteTransition(label = "jiggle")
         val angle by transition.animateFloat(
             initialValue = -1.6f, targetValue = 1.6f,
@@ -140,7 +172,7 @@ fun AppIcon(
                     },
                 )
         ) {
-            Image(app.icon, contentDescription = app.label, modifier = Modifier.fillMaxSize())
+            image()
             if (pressed && !editMode) {
                 Box(Modifier.fillMaxSize().clip(SquircleShape).background(Color.Black.copy(alpha = 0.28f)))
             }
@@ -180,7 +212,7 @@ fun AppIcon(
         }
         if (showLabel) {
             Text(
-                app.label,
+                label,
                 style = LabelStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

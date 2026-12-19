@@ -14,6 +14,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.msalman.iosify.data.AppRepository
 import com.msalman.iosify.data.Prefs
+import com.msalman.iosify.ui.ios.ProvideIOSLook
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** The iOS-style home screen. Registered as a HOME activity so it can be the default launcher. */
@@ -33,7 +34,7 @@ class LauncherActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
         })
-        setContent { LauncherRoot(homeEvents, ::setWindowBlur) }
+        setContent { ProvideIOSLook { LauncherRoot(homeEvents, ::setWindowBlur) } }
     }
 
     override fun onNewIntent(intent: Intent) {

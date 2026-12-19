@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.data.AppEntry
 import com.msalman.iosify.ui.ios.IOSSearchField
+import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.pointerSwallow
 
 data class LibCategory(val name: String, val apps: List<AppEntry>)
@@ -64,7 +65,7 @@ private val CategoryOrder = listOf(
     "Information & Reading", "Travel", "Utilities", "Other",
 )
 
-private fun categoryName(app: AppEntry): String = when (app.category) {
+internal fun categoryName(app: AppEntry): String = when (app.category) {
     ApplicationInfo.CATEGORY_GAME -> "Games"
     ApplicationInfo.CATEGORY_AUDIO, ApplicationInfo.CATEGORY_VIDEO -> "Entertainment"
     ApplicationInfo.CATEGORY_IMAGE -> "Creativity"
@@ -133,8 +134,8 @@ fun AppLibraryPage(
                     .fillMaxWidth()
                     .height(42.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.22f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+                    .background(LocalIOSLook.current.glass)
+                    .border(0.8.dp, LocalIOSLook.current.glassBorder, RoundedCornerShape(50))
                     .clickable { searching = true },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -171,8 +172,8 @@ private fun CategoryTile(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(26.dp))
-                .background(Color.White.copy(alpha = 0.2f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
+                .background(LocalIOSLook.current.glass)
+                .border(0.8.dp, LocalIOSLook.current.glassBorder, RoundedCornerShape(26.dp))
                 .padding(12.dp)
         ) {
             val gap = 10.dp
@@ -263,7 +264,7 @@ fun FolderOverlay(
                     .fillMaxWidth()
                     .heightIn(max = 540.dp)
                     .clip(RoundedCornerShape(36.dp))
-                    .background(Color.White.copy(alpha = 0.22f))
+                    .background(LocalIOSLook.current.glass)
                     .pointerSwallow()
                     .padding(vertical = 20.dp, horizontal = 8.dp)
             ) {

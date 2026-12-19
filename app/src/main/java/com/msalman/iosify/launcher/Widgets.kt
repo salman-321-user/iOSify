@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.ui.ios.IOSColors
+import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.bouncyClick
 import com.msalman.iosify.ui.ios.pointerSwallow
 import com.msalman.iosify.ui.ios.rememberBatteryState
@@ -120,14 +121,15 @@ private fun WidgetBody(kind: WidgetKind, modifier: Modifier) = when (kind) {
 private fun CalendarWidget(modifier: Modifier) {
     val minute by rememberClockText() // changes every minute, so the date rolls over at midnight
     val now = remember(minute) { Date() }
-    Column(modifier.clip(WidgetShape).background(Color.White).padding(14.dp)) {
+    val look = LocalIOSLook.current
+    Column(modifier.clip(WidgetShape).background(look.widget).padding(14.dp)) {
         Text(
             SimpleDateFormat("EEEE", Locale.getDefault()).format(now).uppercase(),
             color = IOSColors.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold,
         )
         Text(
             SimpleDateFormat("d", Locale.getDefault()).format(now),
-            color = Color.Black, fontSize = 46.sp, fontWeight = FontWeight.Light, lineHeight = 50.sp,
+            color = look.onWidget, fontSize = 46.sp, fontWeight = FontWeight.Light, lineHeight = 50.sp,
         )
         Spacer(Modifier.weight(1f))
         Text(
@@ -147,11 +149,14 @@ private fun ClockWidget(modifier: Modifier) {
         }
     }
     val measurer = rememberTextMeasurer()
+    val dark = LocalIOSLook.current.dark
+    val face = if (dark) Color(0xFF2C2C2E) else Color.White
+    val ink = if (dark) Color.White else Color.Black
     Box(modifier.clip(WidgetShape).background(Color(0xFF1C1C1E)).padding(9.dp)) {
         Canvas(Modifier.fillMaxSize()) {
             val r = size.minDimension / 2
             val c = center
-            drawCircle(Color.White, r, c)
+            drawCircle(face, r, c)
             for (i in 0 until 60) {
                 val a = Math.toRadians(i * 6.0 - 90)
                 val outer = r * 0.94f
@@ -163,7 +168,7 @@ private fun ClockWidget(modifier: Modifier) {
                     strokeWidth = if (i % 5 == 0) r * 0.025f else r * 0.012f,
                 )
             }
-            val style = TextStyle(color = Color.Black, fontSize = (r * 0.2f).toSp(), fontWeight = FontWeight.Medium)
+            val style = TextStyle(color = ink, fontSize = (r * 0.2f).toSp(), fontWeight = FontWeight.Medium)
             for (n in 1..12) {
                 val a = Math.toRadians(n * 30.0 - 90)
                 val layout = measurer.measure(n.toString(), style)
@@ -174,11 +179,11 @@ private fun ClockWidget(modifier: Modifier) {
             val s = cal.get(Calendar.SECOND)
             val m = cal.get(Calendar.MINUTE) + s / 60f
             val h = cal.get(Calendar.HOUR) + m / 60f
-            hand(h * 30f, r * 0.5f, r * 0.07f, Color.Black)
-            hand(m * 6f, r * 0.78f, r * 0.05f, Color.Black)
+            hand(h * 30f, r * 0.5f, r * 0.07f, ink)
+            hand(m * 6f, r * 0.78f, r * 0.05f, ink)
             hand(s * 6f, r * 0.84f, r * 0.02f, IOSColors.Orange, tail = r * 0.18f)
             drawCircle(IOSColors.Orange, r * 0.05f, c)
-            drawCircle(Color.White, r * 0.022f, c)
+            drawCircle(face, r * 0.022f, c)
         }
     }
 }

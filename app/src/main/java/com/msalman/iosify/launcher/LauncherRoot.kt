@@ -78,7 +78,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.data.AppEntry
 import com.msalman.iosify.data.AppRepository
+import com.msalman.iosify.data.Folder
 import com.msalman.iosify.data.Prefs
+import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.notifications.NotificationStore
 import com.msalman.iosify.ui.ios.AlertButton
 import com.msalman.iosify.ui.ios.IOSAlert
@@ -107,7 +109,7 @@ private val GridPadding = 14.dp
 private val EdgeZone = 30.dp
 
 /** An icon being dragged. [pending] drags started by a long press in normal mode and waiting for the finger to move. */
-private class DragInfo(val app: AppEntry, start: Offset, val grab: Offset, pending: Boolean) {
+private class DragInfo(val item: HomeItem, start: Offset, val grab: Offset, pending: Boolean) {
     var pending by mutableStateOf(pending)
     var pointer by mutableStateOf(start)
     val startPointer = start
@@ -142,6 +144,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     val homeKeys by Prefs.homeKeys.collectAsState()
     val dockKeys by Prefs.dockKeys.collectAsState()
     val recentKeys by Prefs.recentKeys.collectAsState()
+    val folders by Prefs.folders.collectAsState()
 
     LaunchedEffect(apps) {
         if (apps.isNotEmpty()) Prefs.syncWithApps(apps.map { it.key }, defaultDockKeys(context, apps))
@@ -157,21 +160,31 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     }
 
     val byKey = remember(apps) { apps.associateBy { it.key } }
+    // Turns stored keys into what's drawn: apps, and folders with their (still installed) apps.
+    val toItems: (List<String>) -> List<HomeItem> = { keys ->
+        keys.mapNotNull { k ->
+            if (Folder.isFolderKey(k)) {
+                folders[Folder.idOf(k)]?.let { f -> FolderItem(f, f.apps.mapNotNull { byKey[it] }).takeIf { it.apps.isNotEmpty() } }
+            } else {
+                byKey[k]?.let(::AppItem)
+            }
+        }
+    }
     val savedDock = remember(byKey, dockKeys) { dockKeys.mapNotNull { byKey[it] } }
-    val savedHome = remember(byKey, homeKeys, dockKeys) { homeKeys.filter { it !in dockKeys }.mapNotNull { byKey[it] } }
+    val savedHome = remember(byKey, homeKeys, dockKeys, folders) { toItems(homeKeys.filter { it !in dockKeys }) }
 
     // While an icon is dragged the screen shows a working copy of the layout, saved on drop.
     var drag by remember { mutableStateOf<DragInfo?>(null) }
     var workingHome by remember { mutableStateOf<List<String>>(emptyList()) }
     var workingDock by remember { mutableStateOf<List<String>>(emptyList()) }
     val dragging = drag != null
-    val homeApps = remember(dragging, workingHome, savedHome, byKey) {
-        if (dragging) workingHome.mapNotNull { byKey[it] } else savedHome
+    val homeApps = remember(dragging, workingHome, savedHome, byKey, folders) {
+        if (dragging) toItems(workingHome) else savedHome
     }
     val dockApps = remember(dragging, workingDock, savedDock, byKey) {
         if (dragging) workingDock.mapNotNull { byKey[it] } else savedDock
     }
-    val draggingKey = drag?.takeIf { !it.pending }?.app?.key
+    val draggingKey = drag?.takeIf { !it.pending }?.item?.key
 
     val perPage = COLS * rows
     // Widgets take the top two rows of the first page.
@@ -195,6 +208,8 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     var menu by remember { mutableStateOf<MenuTarget?>(null) }
     var spotlight by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<LibCategory?>(null) }
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    var folderRemove by remember { mutableStateOf<Pair<String, AppEntry>?>(null) }
     var removeTarget by remember { mutableStateOf<AppEntry?>(null) }
 
     var gridBounds by remember { mutableStateOf(Rect.Zero) }
@@ -202,14 +217,20 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     var rootWidth by remember { mutableIntStateOf(0) }
     var edge by remember { mutableIntStateOf(0) }
     var lastSlot by remember { mutableStateOf<Slot?>(null) }
+    // Hovering: an icon waits a moment before moving to a new cell, so there's time to hold it over
+    // another icon's centre to make a folder (mergeTarget), as on iOS.
+    var pendingSlot by remember { mutableStateOf<Slot?>(null) }
+    var mergeTarget by remember { mutableStateOf<String?>(null) }
     val haptics = LocalHapticFeedback.current
 
-    val startDrag: (AppEntry, Offset, Offset) -> Unit = { app, pointer, topLeft ->
+    val startDrag: (HomeItem, Offset, Offset) -> Unit = { item, pointer, topLeft ->
         if (drag == null) {
             workingHome = savedHome.map { it.key }
             workingDock = savedDock.map { it.key }
             lastSlot = null
-            drag = DragInfo(app, pointer, pointer - topLeft, pending = !editMode)
+            pendingSlot = null
+            mergeTarget = null
+            drag = DragInfo(item, pointer, pointer - topLeft, pending = !editMode)
         }
     }
 
@@ -239,36 +260,85 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 rootWidth > 0 && d.pointer.x > rootWidth - edgePx -> 1
                 else -> 0
             }
-            val key = d.app.key
+            val key = d.item.key
+            val isFolder = Folder.isFolderKey(key)
+            var merge: String? = null
             val slot = when {
                 dockBounds.contains(center) -> {
+                    // Folders stay on the home screen pages.
                     val n = workingDock.size + if (key in workingDock) 0 else 1
-                    if (n > 4) null
+                    if (n > 4 || isFolder) null
                     else Slot(true, ((center.x - dockBounds.left) / (dockBounds.width / n)).toInt().coerceIn(0, n - 1))
                 }
                 gridBounds.contains(center) && pagerState.currentPage < pages.size -> {
-                    val col = ((center.x - gridBounds.left) / (gridBounds.width / COLS)).toInt().coerceIn(0, COLS - 1)
-                    val row = ((center.y - gridBounds.top) / (gridBounds.height / rows)).toInt().coerceIn(0, rows - 1)
+                    val cellW = gridBounds.width / COLS
+                    val cellH = gridBounds.height / rows
+                    val col = ((center.x - gridBounds.left) / cellW).toInt().coerceIn(0, COLS - 1)
+                    val row = ((center.y - gridBounds.top) / cellH).toInt().coerceIn(0, rows - 1)
                     val page = pagerState.currentPage
                     val topRows = if (page == 0) widgetRows else 0
                     if (row < topRows) null
-                    else Slot(false, (if (page == 0) 0 else firstPageCap + (page - 1) * perPage) + (row - topRows) * COLS + col)
+                    else {
+                        val index = (if (page == 0) 0 else firstPageCap + (page - 1) * perPage) + (row - topRows) * COLS + col
+                        // The icon sits a little above the cell centre, with its label below.
+                        val iconCentre = Offset(
+                            gridBounds.left + (col + 0.5f) * cellW,
+                            gridBounds.top + (row + 0.5f) * cellH - with(density) { 9.dp.toPx() },
+                        )
+                        val occupant = workingHome.getOrNull(index)
+                        if (!isFolder && occupant != null && occupant != key && (center - iconCentre).getDistance() < iconPx * 0.36f) {
+                            merge = occupant
+                        }
+                        Slot(false, index)
+                    }
                 }
                 else -> null
             }
-            if (slot != null && slot != lastSlot) {
-                lastSlot = slot
-                moveTo(key, slot)
+            mergeTarget = merge
+            when {
+                merge != null -> pendingSlot = null
+                slot == null || slot == lastSlot -> pendingSlot = null
+                slot.dock -> {
+                    lastSlot = slot
+                    pendingSlot = null
+                    moveTo(key, slot)
+                }
+                else -> if (pendingSlot != slot) pendingSlot = slot
             }
         }
     }
 
     fun endDrag() {
         val d = drag ?: return
-        if (!d.pending) Prefs.setLayout(workingHome, workingDock)
+        val target = mergeTarget
+        if (!d.pending) {
+            if (target != null) {
+                // Dropped on another icon: add to that folder, or make a new one named after the app's kind.
+                val targetApp = byKey[target]
+                val name = targetApp?.let(::categoryName)?.takeIf { it != "Other" } ?: "Folder"
+                Prefs.mergeIntoFolder(workingHome, workingDock, target, d.item.key, name)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            } else {
+                Prefs.setLayout(workingHome, workingDock)
+            }
+        }
         drag = null
         edge = 0
         lastSlot = null
+        pendingSlot = null
+        mergeTarget = null
+    }
+
+    // Moves the icon once it has rested over a new cell for a moment.
+    LaunchedEffect(pendingSlot) {
+        val slot = pendingSlot ?: return@LaunchedEffect
+        delay(220)
+        val d = drag
+        if (d != null && !d.pending && pendingSlot == slot) {
+            lastSlot = slot
+            pendingSlot = null
+            moveTo(d.item.key, slot)
+        }
     }
 
     // Holding the icon at a screen edge turns the page.
@@ -290,6 +360,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
         AppRepository.launch(context, app, view, rect)
         spotlight = false
         folder = null
+        openFolder = null
     }
 
     // Pressing Home on the home screen closes whatever is open, then goes back to the first page.
@@ -297,27 +368,37 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
         homeEvents.collect {
             when {
                 removeTarget != null -> removeTarget = null
+                folderRemove != null -> folderRemove = null
                 gallery -> gallery = false
                 menu != null -> menu = null
                 spotlight -> spotlight = false
+                openFolder != null -> openFolder = null
                 folder != null -> folder = null
                 editMode -> editMode = false
                 else -> pagerState.animateScrollToPage(0)
             }
         }
     }
-    BackHandler(enabled = removeTarget != null || gallery || menu != null || spotlight || folder != null || editMode) {
+    BackHandler(
+        enabled = removeTarget != null || folderRemove != null || gallery || menu != null || spotlight ||
+            openFolder != null || folder != null || editMode,
+    ) {
         when {
             removeTarget != null -> removeTarget = null
+            folderRemove != null -> folderRemove = null
             gallery -> gallery = false
             menu != null -> menu = null
             spotlight -> spotlight = false
+            openFolder != null -> openFolder = null
             folder != null -> folder = null
             else -> editMode = false
         }
     }
 
-    val overlayOpen = menu != null || spotlight || folder != null
+    val overlayOpen = menu != null || spotlight || folder != null || openFolder != null
+    val look = LocalIOSLook.current
+    // Dark mode icons are redrawn on a dark background.
+    LaunchedEffect(look.dark) { AppRepository.setDarkIcons(look.dark) }
     val dim by animateFloatAsState(if (overlayOpen) 1f else 0f, tween(260), label = "dim")
     LaunchedEffect(overlayOpen) { setWindowBlur(if (overlayOpen) 50 else 0) }
 
@@ -353,6 +434,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 }
             }
     ) {
+        if (look.wallpaperDim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.wallpaperDim)))
         Column(
             Modifier
                 .fillMaxSize()
@@ -402,7 +484,9 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
             ) { page ->
                 if (page < pages.size) {
                     HomePage(
-                        apps = pages[page],
+                        items = pages[page],
+                        mergeTarget = mergeTarget,
+                        onOpenFolder = { openFolder = it.folder.id },
                         rows = rows,
                         widgets = if (page == 0) widgetKinds else emptyList(),
                         widgetRows = if (page == 0) widgetRows else 0,
@@ -463,6 +547,30 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
             )
         }
 
+        openFolder?.let { id ->
+            (savedHome.firstOrNull { it is FolderItem && it.folder.id == id } as? FolderItem)?.let { item ->
+                HomeFolderOverlay(
+                    item, iconSize, badges,
+                    onDismiss = { openFolder = null },
+                    onRename = { Prefs.renameFolder(id, it) },
+                    onLaunch = launch,
+                    onLongPressApp = { app -> folderRemove = id to app },
+                )
+            }
+        }
+
+        folderRemove?.let { (id, app) ->
+            IOSAlert(
+                title = "Remove \u201C${app.label}\u201D from this folder?",
+                message = "It will go back on your Home Screen next to the folder.",
+                buttons = listOf(
+                    AlertButton("Remove from Folder") { Prefs.removeFromFolder(id, app.key) },
+                    AlertButton("Cancel", bold = true),
+                ),
+                onDismiss = { folderRemove = null },
+            )
+        }
+
         folder?.let { cat ->
             FolderOverlay(
                 cat, iconSize,
@@ -482,7 +590,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
 
         menu?.let { target ->
             val key = target.app.key
-            val onHome = key in homeKeys
+            val onHome = Prefs.isOnHome(key)
             val inDock = key in dockKeys
             val items = buildList {
                 if (!target.fromLibrary) add(MenuItem("Edit Home Screen", Icons.Filled.Apps) { editMode = true })
@@ -505,7 +613,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
 
         removeTarget?.let { app ->
             IOSAlert(
-                title = "Remove â€œ${app.label}â€?",
+                title = "Remove \u201C${app.label}\u201D?",
                 message = "Removing from Home Screen will keep the app in your App Library.",
                 buttons = listOf(
                     AlertButton("Delete App", destructive = true) { AppRepository.uninstall(context, app) },
@@ -519,9 +627,8 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
         // The dragged icon floats above everything, slightly enlarged, under the finger.
         drag?.takeIf { !it.pending }?.let { d ->
             val topLeft = d.pointer - d.grab
-            Image(
-                d.app.icon, contentDescription = null,
-                modifier = Modifier
+            Box(
+                Modifier
                     .offset { IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt()) }
                     .size(iconSize)
                     .graphicsLayer {
@@ -529,14 +636,21 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                         scaleY = 1.12f
                         alpha = 0.95f
                     }
-            )
+            ) {
+                when (val item = d.item) {
+                    is AppItem -> Image(item.app.icon, contentDescription = null, modifier = Modifier.fillMaxSize())
+                    is FolderItem -> FolderArt(item.apps, iconSize)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun HomePage(
-    apps: List<AppEntry>,
+    items: List<HomeItem>,
+    mergeTarget: String?,
+    onOpenFolder: (FolderItem) -> Unit,
     rows: Int,
     widgets: List<WidgetKind>,
     widgetRows: Int,
@@ -545,7 +659,7 @@ private fun HomePage(
     iconSize: Dp,
     editMode: Boolean,
     draggingKey: String?,
-    onDragStart: (AppEntry, Offset, Offset) -> Unit,
+    onDragStart: (HomeItem, Offset, Offset) -> Unit,
     onLaunch: (AppEntry, Rect) -> Unit,
     onLongPress: (AppEntry, Rect) -> Unit,
     onRemove: (AppEntry) -> Unit,
@@ -557,7 +671,7 @@ private fun HomePage(
     val enter by rememberUpdatedState(onEnterEdit)
     val exit by rememberUpdatedState(onExitEdit)
     val editing by rememberUpdatedState(editMode)
-    val appCount by rememberUpdatedState(apps.size)
+    val appCount by rememberUpdatedState(items.size)
     val rowCount by rememberUpdatedState(rows)
     val topRows by rememberUpdatedState(widgetRows)
     BoxWithConstraints(
@@ -602,8 +716,8 @@ private fun HomePage(
         }
         // Icons are placed by position rather than in rows, and keyed by app, so when the order
         // changes during a drag each icon keeps its identity and slides to its new cell.
-        apps.forEachIndexed { i, app ->
-            key(app.key) {
+        items.forEachIndexed { i, item ->
+            key(item.key) {
                 val target = with(LocalDensity.current) {
                     IntOffset((cellW * (i % COLS)).roundToPx(), (cellH * (i / COLS + widgetRows)).roundToPx())
                 }
@@ -611,15 +725,28 @@ private fun HomePage(
                     target, spring(dampingRatio = 0.8f, stiffness = 450f), label = "slot",
                 )
                 Box(Modifier.offset { position }.size(cellW, cellH), contentAlignment = Alignment.Center) {
-                    if (app.key != draggingKey) {
-                        AppIcon(
-                            app, iconSize,
+                    if (item.key != draggingKey) when (item) {
+                        is AppItem -> {
+                            val app = item.app
+                            AppIcon(
+                                app, iconSize,
+                                editMode = editMode,
+                                onClick = { onLaunch(app, it) },
+                                onLongPress = { onLongPress(app, it) },
+                                onRemove = { onRemove(app) },
+                                onDragStart = { pointer, topLeft -> onDragStart(item, pointer, topLeft) },
+                                badge = badges[app.component.packageName] ?: 0,
+                                highlight = item.key == mergeTarget,
+                            )
+                        }
+                        is FolderItem -> FolderIcon(
+                            item, iconSize,
                             editMode = editMode,
-                            onClick = { onLaunch(app, it) },
-                            onLongPress = { onLongPress(app, it) },
-                            onRemove = { onRemove(app) },
-                            onDragStart = { pointer, topLeft -> onDragStart(app, pointer, topLeft) },
-                            badge = badges[app.component.packageName] ?: 0,
+                            onOpen = { onOpenFolder(item) },
+                            onLongPress = { enter() },
+                            onDragStart = { pointer, topLeft -> onDragStart(item, pointer, topLeft) },
+                            badge = item.apps.sumOf { badges[it.component.packageName] ?: 0 },
+                            highlight = item.key == mergeTarget,
                         )
                     }
                 }
@@ -671,7 +798,7 @@ private fun Dock(
     onLaunch: (AppEntry, Rect) -> Unit,
     onLongPress: (AppEntry, Rect) -> Unit,
     onRemove: (AppEntry) -> Unit,
-    onDragStart: (AppEntry, Offset, Offset) -> Unit,
+    onDragStart: (HomeItem, Offset, Offset) -> Unit,
     onBounds: (Rect) -> Unit,
     badges: Map<String, Int>,
 ) {
@@ -682,8 +809,8 @@ private fun Dock(
             .height(iconSize + 30.dp)
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .clip(RoundedCornerShape(34.dp))
-            .background(Color.White.copy(alpha = 0.24f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(34.dp)),
+            .background(LocalIOSLook.current.glass)
+            .border(0.8.dp, LocalIOSLook.current.glassBorder, RoundedCornerShape(34.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -704,7 +831,7 @@ private fun Dock(
                             onClick = { onLaunch(app, it) },
                             onLongPress = { onLongPress(app, it) },
                             onRemove = { onRemove(app) },
-                            onDragStart = { pointer, topLeft -> onDragStart(app, pointer, topLeft) },
+                            onDragStart = { pointer, topLeft -> onDragStart(AppItem(app), pointer, topLeft) },
                             badge = badges[app.component.packageName] ?: 0,
                         )
                     }

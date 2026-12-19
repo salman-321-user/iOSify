@@ -16,6 +16,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.msalman.iosify.ui.ios.ProvideIOSLook
 
 /**
  * Compose needs a lifecycle to run. Activities have one; windows added from a service don't,
@@ -45,7 +46,7 @@ fun createOverlayView(context: Context, owner: OverlayOwner, content: @Composabl
         setViewTreeLifecycleOwner(owner)
         setViewTreeSavedStateRegistryOwner(owner)
         setViewTreeViewModelStoreOwner(owner)
-        setContent(content)
+        setContent { ProvideIOSLook(content) }
     }
 
 /** Lets an overlay window cover the status bar and camera cutout instead of being pushed below them. */
