@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object Prefs {
     private const val K_MODE = "iphone_mode"
     private const val K_WALLPAPER = "wallpaper"
+    private const val K_WIDGETS = "widgets"
     private const val K_HOME = "home"
     private const val K_DOCK = "dock"
     private const val K_RECENT = "recent"
@@ -23,6 +24,9 @@ object Prefs {
     /** The one switch: true while the phone is converted to the iPhone look. */
     val iphoneMode = MutableStateFlow(false)
     val wallpaperIndex = MutableStateFlow(0)
+
+    /** Widgets at the top of the first home screen page (at most two), by WidgetKind name. */
+    val widgets = MutableStateFlow(listOf("CALENDAR", "CLOCK"))
 
     /** Apps on the home screen pages, in order. Apps not listed here live only in the App Library. */
     val homeKeys = MutableStateFlow<List<String>>(emptyList())
@@ -39,6 +43,7 @@ object Prefs {
         sp = p
         iphoneMode.value = p.getBoolean(K_MODE, false)
         wallpaperIndex.value = p.getInt(K_WALLPAPER, 0)
+        p.getString(K_WIDGETS, null)?.let { widgets.value = it.splitKeys() }
         homeKeys.value = p.getString(K_HOME, null).splitKeys()
         dockKeys.value = p.getString(K_DOCK, null).splitKeys()
         recentKeys.value = p.getString(K_RECENT, null).splitKeys()
@@ -53,6 +58,12 @@ object Prefs {
     fun setIphoneMode(value: Boolean) {
         iphoneMode.value = value
         sp?.edit { putBoolean(K_MODE, value) }
+    }
+
+    fun setWidgets(value: List<String>) {
+        val list = value.distinct().take(2)
+        widgets.value = list
+        putList(K_WIDGETS, list)
     }
 
     fun setWallpaperIndex(value: Int) {

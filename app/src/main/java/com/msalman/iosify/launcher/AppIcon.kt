@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,6 +81,7 @@ fun AppIcon(
     onLongPress: (Rect) -> Unit = {},
     onRemove: (() -> Unit)? = null,
     onDragStart: ((pointer: Offset, iconTopLeft: Offset) -> Unit)? = null,
+    badge: Int = 0,
 ) {
     // A plain holder, not Compose state: it changes every frame while pages scroll and nothing redraws from it.
     val boundsRef = remember { arrayOf(Rect.Zero) }
@@ -139,6 +143,25 @@ fun AppIcon(
             Image(app.icon, contentDescription = app.label, modifier = Modifier.fillMaxSize())
             if (pressed && !editMode) {
                 Box(Modifier.fillMaxSize().clip(SquircleShape).background(Color.Black.copy(alpha = 0.28f)))
+            }
+            if (badge > 0) {
+                // iOS red notification count.
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 7.dp, y = (-7).dp)
+                        .heightIn(min = 22.dp)
+                        .widthIn(min = 22.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFFFF3B30))
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (badge > 99) "99+" else badge.toString(),
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
             if (editMode && onRemove != null) {
                 Box(

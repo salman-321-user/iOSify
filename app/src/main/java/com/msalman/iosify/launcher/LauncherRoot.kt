@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import com.msalman.iosify.data.AppEntry
 import com.msalman.iosify.data.AppRepository
 import com.msalman.iosify.data.Prefs
+import com.msalman.iosify.notifications.NotificationStore
 import com.msalman.iosify.ui.ios.AlertButton
 import com.msalman.iosify.ui.ios.IOSAlert
 import com.msalman.iosify.ui.ios.IOSStatusBar
@@ -173,11 +174,20 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     val draggingKey = drag?.takeIf { !it.pending }?.app?.key
 
     val perPage = COLS * rows
-    val pages = remember(homeApps, rows, dragging) {
-        val chunks = homeApps.chunked(perPage).ifEmpty { listOf(emptyList()) }
+    // Widgets take the top two rows of the first page.
+    val widgetNames by Prefs.widgets.collectAsState()
+    val widgetKinds = remember(widgetNames) { widgetNames.mapNotNull { n -> WidgetKind.entries.firstOrNull { it.name == n } } }
+    val widgetRows = if (widgetKinds.isNotEmpty()) 2 else 0
+    val firstPageCap = perPage - widgetRows * COLS
+    val pages = remember(homeApps, rows, dragging, firstPageCap) {
+        val chunks = listOf(homeApps.take(firstPageCap)) + homeApps.drop(firstPageCap).chunked(perPage)
+        val lastCap = if (chunks.size == 1) firstPageCap else perPage
         // Dragging onto a full last page offers a fresh page after it, as on iOS.
-        if (drag != null && chunks.last().size >= perPage) chunks + listOf(emptyList()) else chunks
+        if (drag != null && chunks.last().size >= lastCap) chunks + listOf(emptyList()) else chunks
     }
+    val notifications by NotificationStore.items.collectAsState()
+    val badges = remember(notifications) { notifications.groupingBy { it.pkg }.eachCount() }
+    var gallery by remember { mutableStateOf(false) }
     val pageCount by rememberUpdatedState(pages.size + 1) // last page is the App Library
     val pagerState = rememberPagerState { pageCount }
 
@@ -239,7 +249,10 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 gridBounds.contains(center) && pagerState.currentPage < pages.size -> {
                     val col = ((center.x - gridBounds.left) / (gridBounds.width / COLS)).toInt().coerceIn(0, COLS - 1)
                     val row = ((center.y - gridBounds.top) / (gridBounds.height / rows)).toInt().coerceIn(0, rows - 1)
-                    Slot(false, pagerState.currentPage * perPage + row * COLS + col)
+                    val page = pagerState.currentPage
+                    val topRows = if (page == 0) widgetRows else 0
+                    if (row < topRows) null
+                    else Slot(false, (if (page == 0) 0 else firstPageCap + (page - 1) * perPage) + (row - topRows) * COLS + col)
                 }
                 else -> null
             }
@@ -284,6 +297,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
         homeEvents.collect {
             when {
                 removeTarget != null -> removeTarget = null
+                gallery -> gallery = false
                 menu != null -> menu = null
                 spotlight -> spotlight = false
                 folder != null -> folder = null
@@ -292,9 +306,10 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
             }
         }
     }
-    BackHandler(enabled = removeTarget != null || menu != null || spotlight || folder != null || editMode) {
+    BackHandler(enabled = removeTarget != null || gallery || menu != null || spotlight || folder != null || editMode) {
         when {
             removeTarget != null -> removeTarget = null
+            gallery -> gallery = false
             menu != null -> menu = null
             spotlight -> spotlight = false
             folder != null -> folder = null
@@ -349,6 +364,17 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
         ) {
             IOSStatusBar(Color.White, Modifier.height(statusH))
             Box(Modifier.fillMaxWidth().height(TopRowHeight).padding(horizontal = 16.dp)) {
+                if (editMode && widgetKinds.size < 2) {
+                    Text(
+                        "+", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.3f))
+                            .clickable { gallery = true }
+                            .padding(horizontal = 14.dp),
+                    )
+                }
                 if (editMode) {
                     Text(
                         "Done", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -378,6 +404,10 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                     HomePage(
                         apps = pages[page],
                         rows = rows,
+                        widgets = if (page == 0) widgetKinds else emptyList(),
+                        widgetRows = if (page == 0) widgetRows else 0,
+                        onRemoveWidget = { kind -> Prefs.setWidgets(widgetNames - kind.name) },
+                        badges = badges,
                         iconSize = iconSize,
                         editMode = editMode,
                         draggingKey = draggingKey,
@@ -415,11 +445,23 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 onRemove = { removeTarget = it },
                 onDragStart = startDrag,
                 onBounds = { dockBounds = it },
+                badges = badges,
             )
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
 
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f * dim)))
+
+        if (gallery) {
+            WidgetGallery(
+                available = WidgetKind.entries.filter { it !in widgetKinds },
+                onAdd = { kind ->
+                    Prefs.setWidgets(widgetNames + kind.name)
+                    gallery = false
+                },
+                onDismiss = { gallery = false },
+            )
+        }
 
         folder?.let { cat ->
             FolderOverlay(
@@ -496,6 +538,10 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
 private fun HomePage(
     apps: List<AppEntry>,
     rows: Int,
+    widgets: List<WidgetKind>,
+    widgetRows: Int,
+    onRemoveWidget: (WidgetKind) -> Unit,
+    badges: Map<String, Int>,
     iconSize: Dp,
     editMode: Boolean,
     draggingKey: String?,
@@ -513,6 +559,7 @@ private fun HomePage(
     val editing by rememberUpdatedState(editMode)
     val appCount by rememberUpdatedState(apps.size)
     val rowCount by rememberUpdatedState(rows)
+    val topRows by rememberUpdatedState(widgetRows)
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -524,7 +571,7 @@ private fun HomePage(
                         // Long-pressing an icon opens its menu instead; only empty space enters edit mode.
                         val col = (pos.x / (size.width / COLS)).toInt().coerceIn(0, COLS - 1)
                         val row = (pos.y / (size.height / rowCount)).toInt().coerceIn(0, rowCount - 1)
-                        if (!editing && row * COLS + col >= appCount) enter()
+                        if (!editing && (row < topRows || (row - topRows) * COLS + col >= appCount)) enter()
                     },
                 )
             }
@@ -542,12 +589,23 @@ private fun HomePage(
     ) {
         val cellW = maxWidth / COLS
         val cellH = maxHeight / rows
+        if (widgetRows > 0) {
+            // Small widgets are 2x2 cells; each sits centred in its half of the top band.
+            val widgetSize = minOf(cellW * 2 - 20.dp, cellH * 2 - 24.dp)
+            Row(Modifier.fillMaxWidth().height(cellH * widgetRows)) {
+                widgets.forEach { kind ->
+                    Box(Modifier.width(cellW * 2).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        HomeWidget(kind, widgetSize, editMode, onRemove = { onRemoveWidget(kind) })
+                    }
+                }
+            }
+        }
         // Icons are placed by position rather than in rows, and keyed by app, so when the order
         // changes during a drag each icon keeps its identity and slides to its new cell.
         apps.forEachIndexed { i, app ->
             key(app.key) {
                 val target = with(LocalDensity.current) {
-                    IntOffset((cellW * (i % COLS)).roundToPx(), (cellH * (i / COLS)).roundToPx())
+                    IntOffset((cellW * (i % COLS)).roundToPx(), (cellH * (i / COLS + widgetRows)).roundToPx())
                 }
                 val position by animateIntOffsetAsState(
                     target, spring(dampingRatio = 0.8f, stiffness = 450f), label = "slot",
@@ -561,6 +619,7 @@ private fun HomePage(
                             onLongPress = { onLongPress(app, it) },
                             onRemove = { onRemove(app) },
                             onDragStart = { pointer, topLeft -> onDragStart(app, pointer, topLeft) },
+                            badge = badges[app.component.packageName] ?: 0,
                         )
                     }
                 }
@@ -614,6 +673,7 @@ private fun Dock(
     onRemove: (AppEntry) -> Unit,
     onDragStart: (AppEntry, Offset, Offset) -> Unit,
     onBounds: (Rect) -> Unit,
+    badges: Map<String, Int>,
 ) {
     Box(
         Modifier
@@ -645,6 +705,7 @@ private fun Dock(
                             onLongPress = { onLongPress(app, it) },
                             onRemove = { onRemove(app) },
                             onDragStart = { pointer, topLeft -> onDragStart(app, pointer, topLeft) },
+                            badge = badges[app.component.packageName] ?: 0,
                         )
                     }
                 }
