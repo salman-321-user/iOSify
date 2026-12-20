@@ -181,6 +181,8 @@ class IOSAccessibilityService : AccessibilityService() {
         removeBannerNow()
         removeLockNow()
         removeGestureWindows()
+        navModeObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        navModeObserver = null
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
         removeStatusWindow()
@@ -225,26 +227,43 @@ class IOSAccessibilityService : AccessibilityService() {
             wm.addView(view, params)
             statusView = view
             statusOwner = owner
-            // The status window always exists in iPhone mode, so it watches the navigation bar:
-            // whether the phone uses buttons, how tall they are, and whether an app has hidden them.
-            ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
-                val tappable = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.tappableElement())
-                val nav = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
-                navHeightPx = nav.bottom
-                navVisible.value = insets.isVisible(WindowInsetsCompat.Type.navigationBars())
-                buttonsNav.value = tappable.bottom > 0
-                main.post { updateGestureWindows() }
-                insets
-            }
-            ViewCompat.requestApplyInsets(view)
+            watchNavigationMode()
+            updateGestureWindows()
         } catch (_: Exception) {
             owner.destroy()
         }
     }
 
-    private val buttonsNav = MutableStateFlow(false)
     private val navVisible = MutableStateFlow(true)
-    private var navHeightPx = 0
+    private var navModeObserver: android.database.ContentObserver? = null
+
+    /** True while the phone shows the 3 navigation buttons instead of its own swipe gestures. */
+    private fun buttonsNav(): Boolean {
+        // Xiaomi keeps its own switch; elsewhere Android's navigation mode (0 = 3 buttons).
+        val miui = runCatching { Settings.Global.getString(contentResolver, "force_fsg_nav_bar") }.getOrNull()
+        if (miui != null) return miui == "0"
+        val mode = runCatching { Settings.Secure.getInt(contentResolver, "navigation_mode") }.getOrNull()
+        return mode == null || mode == 0
+    }
+
+    /** Height of the system navigation bar, from the system's own size. */
+    private val navHeightPx: Int
+        get() {
+            val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            return if (id != 0) resources.getDimensionPixelSize(id) else 0
+        }
+
+    private fun watchNavigationMode() {
+        if (navModeObserver != null) return
+        val observer = object : android.database.ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) = updateGestureWindows()
+        }
+        runCatching {
+            contentResolver.registerContentObserver(Settings.Global.getUriFor("force_fsg_nav_bar"), false, observer)
+            contentResolver.registerContentObserver(Settings.Secure.getUriFor("navigation_mode"), false, observer)
+            navModeObserver = observer
+        }
+    }
     private val gestureWindows = mutableListOf<Pair<View, OverlayOwner>>()
     private var gestureBarHeight = 0
 
@@ -261,17 +280,18 @@ class IOSAccessibilityService : AccessibilityService() {
     private fun updateGestureWindows() {
         if (!::wm.isInitialized) return
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val wanted = Prefs.iphoneMode.value && buttonsNav.value && !landscape && navHeightPx > 0
+        val height = navHeightPx
+        val wanted = Prefs.iphoneMode.value && buttonsNav() && !landscape && height > 0
         if (!wanted) {
             removeGestureWindows()
             return
         }
-        if (gestureWindows.isNotEmpty() && gestureBarHeight == navHeightPx) return
+        if (gestureWindows.isNotEmpty() && gestureBarHeight == height) return
         removeGestureWindows()
-        gestureBarHeight = navHeightPx
+        gestureBarHeight = height
         val edgeWidth = (18 * resources.displayMetrics.density).toInt()
         val edgeHeight = (resources.displayMetrics.heightPixels * 0.55f).toInt()
-        addGestureWindow(WindowManager.LayoutParams.MATCH_PARENT, navHeightPx, Gravity.BOTTOM) {
+        val bar = addGestureWindow(WindowManager.LayoutParams.MATCH_PARENT, height, Gravity.BOTTOM) {
             HomeIndicatorBar(
                 clearBar,
                 onHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
@@ -284,9 +304,17 @@ class IOSAccessibilityService : AccessibilityService() {
         addGestureWindow(edgeWidth, edgeHeight, Gravity.END or Gravity.CENTER_VERTICAL) {
             BackEdge(fromLeft = false) { performGlobalAction(GLOBAL_ACTION_BACK) }
         }
+        // The home bar sits over the buttons, so it can see when an app hides them (e.g. full-screen video).
+        bar?.let { view ->
+            ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+                navVisible.value = insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+                insets
+            }
+            ViewCompat.requestApplyInsets(view)
+        }
     }
 
-    private fun addGestureWindow(width: Int, height: Int, gravity: Int, content: @Composable () -> Unit) {
+    private fun addGestureWindow(width: Int, height: Int, gravity: Int, content: @Composable () -> Unit): View? {
         val owner = OverlayOwner()
         val view = createOverlayView(this, owner, content)
         val params = WindowManager.LayoutParams(
@@ -300,11 +328,13 @@ class IOSAccessibilityService : AccessibilityService() {
             this.gravity = gravity
             coverSystemBars()
         }
-        try {
+        return try {
             wm.addView(view, params)
             gestureWindows += view to owner
+            view
         } catch (_: Exception) {
             owner.destroy()
+            null
         }
     }
 
