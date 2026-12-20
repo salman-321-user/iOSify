@@ -12,7 +12,6 @@ import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.app.NotificationManagerCompat
 import com.msalman.iosify.data.AppRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.ConcurrentHashMap
@@ -40,8 +39,17 @@ object NotificationStore {
     private val largeIconCache = ConcurrentHashMap<String, Pair<Long, ImageBitmap?>>()
     private val labelCache = ConcurrentHashMap<String, String>()
 
-    fun isAccessGranted(context: Context): Boolean =
-        context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
+    /** Asks Android directly; the androidx helper gave stale answers on Xiaomi phones. */
+    fun isAccessGranted(context: Context): Boolean {
+        if (connected.value) return true
+        val component = android.content.ComponentName(context, IOSNotificationListener::class.java)
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+            if (nm != null && runCatching { nm.isNotificationListenerAccessGranted(component) }.getOrDefault(false)) return true
+        }
+        val enabled = android.provider.Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+        return enabled.split(':').any { android.content.ComponentName.unflattenFromString(it) == component }
+    }
 
     private fun Int.has(flag: Int) = this and flag != 0
 
