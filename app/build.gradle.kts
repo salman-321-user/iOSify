@@ -36,9 +36,10 @@ android {
     buildTypes {
         release {
             if (releaseSigning != null) signingConfig = releaseSigning
+            // Whole-app R8 optimisation. Limiting it to some packages (packageScope) produced a
+            // release build that crashed on launch with an IllegalAccessError between moved classes.
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }
