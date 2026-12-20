@@ -93,7 +93,10 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
     var selected by rememberSaveable { mutableIntStateOf(savedWallpaper) }
     var busy by remember { mutableStateOf(false) }
     var launchedStep by rememberSaveable { mutableStateOf<String?>(null) }
-    val next = remember(refreshTick, iphoneMode, busy) { if (iphoneMode) PhoneMode.nextStep(context) else null }
+    // Swipe gestures are optional: some phones hide the switch, so the user may skip that step.
+    var skipGestures by rememberSaveable { mutableStateOf(false) }
+    val skipped = if (skipGestures) setOf(PhoneMode.Step.GESTURES) else emptySet()
+    val next = remember(refreshTick, iphoneMode, busy, skipGestures) { if (iphoneMode) PhoneMode.nextStep(context, skipped) else null }
 
     val previews by produceState<List<ImageBitmap>?>(null) {
         value = WallpaperMaker.previews(with(density) { 150.dp.roundToPx() }).map { it.asImageBitmap() }
@@ -110,10 +113,12 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
                 return
             }
         }
-        try {
-            context.startActivity(PhoneMode.settingsIntent(context, step))
-        } catch (_: Exception) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        val intents = if (step == PhoneMode.Step.GESTURES) PhoneMode.gestureSettingsIntents()
+        else listOf(PhoneMode.settingsIntent(context, step), Intent(Settings.ACTION_SETTINGS))
+        // Try each screen in turn until one opens.
+        intents.firstOrNull { intent -> runCatching { context.startActivity(intent) }.isSuccess }
+        if (step == PhoneMode.Step.GESTURES) {
+            Toast.makeText(context, PhoneMode.gestureSettingsPath(), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -125,7 +130,7 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
         if (PhoneMode.isDone(context, PhoneMode.Step.valueOf(last))) {
             launchedStep = null
             delay(350)
-            val n = PhoneMode.nextStep(context)
+            val n = PhoneMode.nextStep(context, skipped)
             if (n != null) startStep(n) else PhoneMode.goHome(context)
         }
     }
@@ -167,6 +172,13 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
 
                 next != null -> StepsContent(
                     next,
+                    skipped = skipped,
+                    onSkip = {
+                        skipGestures = true
+                        launchedStep = null
+                        PhoneMode.nextStep(context, setOf(PhoneMode.Step.GESTURES))?.let(::startStep)
+                            ?: PhoneMode.goHome(context)
+                    },
                     onContinue = { startStep(next) },
                     onAppInfo = { runCatching { context.startActivity(PhoneMode.appInfoIntent(context)) } },
                     onCancel = ::backToAndroid,
@@ -210,6 +222,8 @@ private fun ColumnScope.PickerContent(
 @Composable
 private fun ColumnScope.StepsContent(
     next: PhoneMode.Step,
+    skipped: Set<PhoneMode.Step>,
+    onSkip: () -> Unit,
     onContinue: () -> Unit,
     onAppInfo: () -> Unit,
     onCancel: () -> Unit,
@@ -222,7 +236,8 @@ private fun ColumnScope.StepsContent(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardDark)
     ) {
         PhoneMode.Step.entries.forEachIndexed { i, step ->
-            val done = PhoneMode.isDone(context, step)
+            val isSkipped = step in skipped
+            val done = !isSkipped && PhoneMode.isDone(context, step)
             val current = step == next
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -247,7 +262,7 @@ private fun ColumnScope.StepsContent(
                         step.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                         color = if (done || current) Color.White else Secondary,
                     )
-                    Text(if (done) "Done" else step.detail, fontSize = 14.sp, color = Secondary)
+                    Text(if (done) "Done" else if (isSkipped) "Skipped" else step.detail, fontSize = 14.sp, color = Secondary)
                 }
             }
             if (i < PhoneMode.Step.entries.size - 1) {
@@ -255,7 +270,18 @@ private fun ColumnScope.StepsContent(
             }
         }
     }
-    if (next != PhoneMode.Step.HOME) {
+    if (next == PhoneMode.Step.GESTURES) {
+        Text(
+            "Look for it in " + PhoneMode.gestureSettingsPath() + ". Then swipe up from the bottom to go home, " +
+                "and swipe in from the side to go back, just like an iPhone.",
+            color = Secondary, fontSize = 13.sp, lineHeight = 17.sp,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
+        )
+        Text(
+            "Skip this step", color = IOSColors.Blue, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 24.dp, top = 8.dp).clickable(onClick = onSkip),
+        )
+    } else if (next != PhoneMode.Step.HOME) {
         Text(
             "Is the iOSify switch greyed out? Android does that for apps installed from an APK. " +
                 "Open App Info, tap \u22EE, choose \u201CAllow restricted settings\u201D, then try again.",

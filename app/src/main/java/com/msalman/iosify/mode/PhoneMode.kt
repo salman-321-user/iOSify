@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.msalman.iosify.data.Prefs
 import com.msalman.iosify.launcher.LauncherActivity
 import com.msalman.iosify.notifications.IOSNotificationListener
@@ -27,16 +29,59 @@ object PhoneMode {
     enum class Step(val title: String, val detail: String) {
         NOTIFICATIONS("Notifications", "Turn on iOSify in Notification access"),
         ACCESSIBILITY("Status Bar & Control Center", "Tap iOSify, then turn it on"),
+        GESTURES("Swipe Gestures", "Choose \u201CGestures\u201D instead of buttons"),
         HOME("Home Screen", "Choose iOSify Home as your home app"),
     }
 
     fun isDone(context: Context, step: Step): Boolean = when (step) {
         Step.NOTIFICATIONS -> NotificationStore.isAccessGranted(context)
         Step.ACCESSIBILITY -> IOSAccessibilityService.isEnabled(context)
+        Step.GESTURES -> isGestureNavigation(context)
         Step.HOME -> isDefaultHome(context)
     }
 
-    fun nextStep(context: Context): Step? = Step.entries.firstOrNull { !isDone(context, it) }
+    /** The first step still to do. [skipped] holds optional steps the user chose to skip. */
+    fun nextStep(context: Context, skipped: Set<Step> = emptySet()): Step? =
+        Step.entries.firstOrNull { it !in skipped && !isDone(context, it) }
+
+    /**
+     * True when the phone uses swipe gestures instead of the 3 buttons. With buttons, the bottom edge
+     * has a "tappable" area; with gestures it only has the thin swipe bar. This works on every brand.
+     * Settings keys are only a fallback, as phone makers store the choice differently.
+     */
+    fun isGestureNavigation(context: Context): Boolean {
+        val activity = context as? Activity
+        val insets = activity?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        if (insets != null) {
+            val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement())
+            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            // No nav bar at all (hidden) also counts as gestures.
+            return (tappable.bottom == 0 && tappable.left == 0 && tappable.right == 0) ||
+                (nav.bottom == 0 && nav.left == 0 && nav.right == 0)
+        }
+        val cr = context.contentResolver
+        val miui = runCatching { Settings.Global.getInt(cr, "force_fsg_nav_bar", 0) == 1 }.getOrDefault(false)
+        val aosp = runCatching { Settings.Secure.getInt(cr, "navigation_mode", 0) == 2 }.getOrDefault(false)
+        return miui || aosp
+    }
+
+    /** Where the gesture switch lives on this brand of phone, shown under the step. */
+    fun gestureSettingsPath(): String = when (Build.MANUFACTURER.lowercase()) {
+        "xiaomi", "redmi", "poco" -> "Settings \u2192 Additional settings \u2192 System navigation \u2192 Gestures"
+        "samsung" -> "Settings \u2192 Display \u2192 Navigation bar \u2192 Swipe gestures"
+        "oppo", "realme", "oneplus" -> "Settings \u2192 System settings \u2192 System navigation \u2192 Gestures"
+        "vivo", "iqoo" -> "Settings \u2192 System navigation \u2192 Gestures"
+        "huawei", "honor" -> "Settings \u2192 System & updates \u2192 System navigation \u2192 Gestures"
+        else -> "Settings \u2192 System \u2192 Gestures \u2192 System navigation \u2192 Gesture navigation"
+    }
+
+    /** Navigation settings screens to try, most specific first; the last one always exists. */
+    fun gestureSettingsIntents(): List<Intent> = listOf(
+        Intent("com.android.settings.GESTURE_NAVIGATION_SETTINGS"),
+        Intent("android.settings.GESTURE_NAVIGATION_SETTINGS"),
+        Intent().setComponent(ComponentName("com.android.settings", "com.android.settings.Settings\$NavigationBarSettingsActivity")),
+        Intent(Settings.ACTION_SETTINGS),
+    )
 
     fun isDefaultHome(context: Context): Boolean {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -65,6 +110,7 @@ object PhoneMode {
             }
         }
         Step.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        Step.GESTURES -> gestureSettingsIntents().first()
         Step.HOME -> Intent(Settings.ACTION_HOME_SETTINGS)
     }
 
