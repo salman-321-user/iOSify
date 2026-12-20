@@ -8,18 +8,28 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,12 +38,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AutoMode
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PhoneIphone
+import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -46,15 +69,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -73,13 +102,17 @@ import com.msalman.iosify.ui.ios.bouncyClick
 import com.msalman.iosify.wallpaper.WallpaperMaker
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.absoluteValue
 
-private val Secondary = Color(0xFF9A9AA2)
-private val CardDark = Color(0xFF1C1C1E)
+private val Background = Color(0xFF07070B)
+private val Secondary = Color(0xFF9A9AA4)
+private val Glass = Color.White.copy(alpha = 0.06f)
+private val GlassBorder = Color.White.copy(alpha = 0.09f)
 
 /**
  * The whole iOSify app: pick a wallpaper and convert, finish the few switches Android insists on,
- * and later go back to Android with one button.
+ * and later go back to Android with one button. Buttons stay pinned at the bottom and the content
+ * above scrolls or resizes, so it fits any screen.
  */
 @Composable
 fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
@@ -99,7 +132,7 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
     val next = remember(refreshTick, iphoneMode, busy, skipGestures) { if (iphoneMode) PhoneMode.nextStep(context, skipped) else null }
 
     val previews by produceState<List<ImageBitmap>?>(null) {
-        value = WallpaperMaker.previews(with(density) { 150.dp.roundToPx() }).map { it.asImageBitmap() }
+        value = WallpaperMaker.previews(with(density) { 240.dp.roundToPx() }).map { it.asImageBitmap() }
     }
 
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { onRefresh() }
@@ -145,63 +178,137 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF0C0C14), Color.Black)))
-    ) {
+    val screen = when {
+        !iphoneMode -> 0
+        next != null -> 1
+        else -> 2
+    }
+
+    Box(Modifier.fillMaxSize().background(Background)) {
+        Glow(WallpaperMaker.presets[selected.coerceIn(0, WallpaperMaker.presets.lastIndex)])
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            Row(Modifier.padding(start = 20.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.iosify_logo), contentDescription = null, modifier = Modifier.size(46.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("iOSify", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            }
-            when {
-                !iphoneMode -> PickerContent(
-                    previews, selected, busy,
-                    onSelect = { selected = it },
-                    onConvert = {
-                        busy = true
-                        scope.launch {
-                            PhoneMode.convert(activity, selected)
-                            busy = false
-                            onRefresh()
-                        }
-                    },
-                )
+            TopBar(converted = screen == 2)
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
+                modifier = Modifier.weight(1f),
+                label = "screen",
+            ) { target ->
+                Column(Modifier.fillMaxSize()) {
+                    when (target) {
+                        0 -> PickerContent(
+                            previews, selected, busy,
+                            onSelect = { selected = it },
+                            onConvert = {
+                                busy = true
+                                scope.launch {
+                                    PhoneMode.convert(activity, selected)
+                                    busy = false
+                                    onRefresh()
+                                }
+                            },
+                        )
 
-                next != null -> StepsContent(
-                    next,
-                    skipped = skipped,
-                    onSkip = {
-                        skipGestures = true
-                        launchedStep = null
-                        PhoneMode.nextStep(context, setOf(PhoneMode.Step.GESTURES))?.let(::startStep)
-                            ?: PhoneMode.goHome(context)
-                    },
-                    onContinue = { startStep(next) },
-                    onAppInfo = { runCatching { context.startActivity(PhoneMode.appInfoIntent(context)) } },
-                    onCancel = ::backToAndroid,
-                    busy = busy,
-                )
-
-                else -> DoneContent(
-                    previews, selected, busy,
-                    onSelect = { index ->
-                        selected = index
-                        scope.launch {
-                            val ok = WallpaperMaker.apply(activity, WallpaperMaker.presets[index])
-                            if (ok) Prefs.setWallpaperIndex(index)
-                            Toast.makeText(context, if (ok) "Wallpaper changed" else "Couldn't set the wallpaper", Toast.LENGTH_SHORT).show()
+                        1 -> next?.let { step ->
+                            StepsContent(
+                                step,
+                                skipped = skipped,
+                                busy = busy,
+                                onContinue = { startStep(step) },
+                                onSkip = {
+                                    skipGestures = true
+                                    launchedStep = null
+                                    PhoneMode.nextStep(context, setOf(PhoneMode.Step.GESTURES))?.let(::startStep)
+                                        ?: PhoneMode.goHome(context)
+                                },
+                                onAppInfo = { runCatching { context.startActivity(PhoneMode.appInfoIntent(context)) } },
+                                onCancel = ::backToAndroid,
+                            )
                         }
-                    },
-                    onHome = { PhoneMode.goHome(context) },
-                    onBack = ::backToAndroid,
-                )
+
+                        else -> DoneContent(
+                            previews, selected, savedWallpaper, busy,
+                            onSelect = { selected = it },
+                            onApplyWallpaper = {
+                                val index = selected
+                                scope.launch {
+                                    val ok = WallpaperMaker.apply(activity, WallpaperMaker.presets[index])
+                                    if (ok) Prefs.setWallpaperIndex(index)
+                                    Toast.makeText(
+                                        context, if (ok) "Wallpaper changed" else "Couldn't set the wallpaper", Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            onHome = { PhoneMode.goHome(context) },
+                            onBack = ::backToAndroid,
+                        )
+                    }
+                }
             }
         }
     }
 }
+
+/** Soft colour glow behind everything, tinted by the selected wallpaper. */
+@Composable
+private fun Glow(preset: WallpaperMaker.Preset) {
+    val a by animateColorAsState(Color(preset.blobA), tween(600), label = "glowA")
+    val b by animateColorAsState(Color(preset.blobB), tween(600), label = "glowB")
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        drawCircle(
+            Brush.radialGradient(listOf(a.copy(alpha = 0.32f), Color.Transparent), Offset(w * 0.1f, h * 0.12f), w * 0.95f),
+            w * 0.95f, Offset(w * 0.1f, h * 0.12f),
+        )
+        drawCircle(
+            Brush.radialGradient(listOf(b.copy(alpha = 0.26f), Color.Transparent), Offset(w * 1.0f, h * 0.62f), w * 1.0f),
+            w * 1.0f, Offset(w * 1.0f, h * 0.62f),
+        )
+    }
+}
+
+@Composable
+private fun TopBar(converted: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(painterResource(R.drawable.iosify_logo), contentDescription = null, modifier = Modifier.size(36.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("iOSify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+        Spacer(Modifier.weight(1f))
+        if (converted) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(IOSColors.Green.copy(alpha = 0.16f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(IOSColors.Green))
+                Spacer(Modifier.width(6.dp))
+                Text("iPhone mode", color = IOSColors.Green, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Heading(title: String, subtitle: String, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 20.dp)) {
+        Text(
+            title, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.9).sp, lineHeight = 38.sp,
+        )
+        Text(
+            subtitle, color = Secondary, fontSize = 15.5.sp, lineHeight = 21.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 1. Pick a wallpaper
 
 @Composable
 private fun ColumnScope.PickerContent(
@@ -211,124 +318,265 @@ private fun ColumnScope.PickerContent(
     onSelect: (Int) -> Unit,
     onConvert: () -> Unit,
 ) {
-    Title("Choose your wallpaper", "Pick one, then tap Convert. You can go back to Android anytime.")
-    Spacer(Modifier.height(26.dp))
-    WallpaperCarousel(previews, selected, onSelect)
-    Spacer(Modifier.weight(1f))
-    BigButton("Convert to iPhone", IOSColors.Blue, Color.White, loading = busy, onClick = onConvert)
-    Spacer(Modifier.height(20.dp))
+    Heading(
+        "Make it iPhone.",
+        "Choose a wallpaper, then convert. You can go back to Android anytime.",
+        Modifier.padding(top = 18.dp),
+    )
+    // The carousel takes whatever height is left, so it fits small and large screens alike.
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val previewHeight = (maxHeight - 64.dp).coerceIn(180.dp, 470.dp)
+        WallpaperCarousel(previews, selected, onSelect, previewHeight)
+    }
+    BottomBar {
+        PrimaryButton("Convert to iPhone", Icons.Filled.PhoneIphone, loading = busy, onClick = onConvert)
+        Text(
+            "Takes about a minute \u00B7 4 quick switches",
+            color = Secondary, fontSize = 13.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 2. The switches Android requires
+
+private fun stepIcon(step: PhoneMode.Step): Pair<ImageVector, Color> = when (step) {
+    PhoneMode.Step.NOTIFICATIONS -> Icons.Filled.Notifications to IOSColors.Red
+    PhoneMode.Step.ACCESSIBILITY -> Icons.Filled.Tune to IOSColors.Indigo
+    PhoneMode.Step.GESTURES -> Icons.Filled.Swipe to IOSColors.Orange
+    PhoneMode.Step.HOME -> Icons.Filled.Home to IOSColors.Blue
 }
 
 @Composable
 private fun ColumnScope.StepsContent(
     next: PhoneMode.Step,
     skipped: Set<PhoneMode.Step>,
-    onSkip: () -> Unit,
+    busy: Boolean,
     onContinue: () -> Unit,
+    onSkip: () -> Unit,
     onAppInfo: () -> Unit,
     onCancel: () -> Unit,
-    busy: Boolean,
 ) {
     val context = LocalContext.current
-    Title("Almost done", "Android asks you to switch these on yourself, just once.")
-    Spacer(Modifier.height(22.dp))
-    Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardDark)
-    ) {
-        PhoneMode.Step.entries.forEachIndexed { i, step ->
-            val isSkipped = step in skipped
-            val done = !isSkipped && PhoneMode.isDone(context, step)
-            val current = step == next
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                done -> IOSColors.Green
-                                current -> IOSColors.Blue
-                                else -> Color(0xFF3A3A3C)
-                            }
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (done) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    else Text("${i + 1}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(
-                        step.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (done || current) Color.White else Secondary,
-                    )
-                    Text(if (done) "Done" else if (isSkipped) "Skipped" else step.detail, fontSize = 14.sp, color = Secondary)
-                }
+    val steps = PhoneMode.Step.entries
+    val done = steps.map { it !in skipped && PhoneMode.isDone(context, it) }
+    val finished = done.count { it } + skipped.size
+    val progress by animateFloatAsState(finished.toFloat() / steps.size, tween(500), label = "progress")
+
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Heading("Almost there", "Android asks you to turn these on yourself, just once.", Modifier.padding(top = 18.dp))
+        Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("$finished of ${steps.size} done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text("${(progress * 100).toInt()}%", color = Secondary, fontSize = 14.sp)
+        }
+        Box(
+            Modifier
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.1f))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                    .clip(RoundedCornerShape(50))
+                    .background(Brush.horizontalGradient(listOf(IOSColors.Blue, IOSColors.Indigo)))
+            )
+        }
+        Column(
+            Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            steps.forEachIndexed { i, step ->
+                StepCard(step, isDone = done[i], isSkipped = step in skipped, isCurrent = step == next)
             }
-            if (i < PhoneMode.Step.entries.size - 1) {
-                Box(Modifier.padding(start = 60.dp).fillMaxWidth().height(0.5.dp).background(Color(0xFF38383A)))
+        }
+        InfoCard(
+            if (next == PhoneMode.Step.GESTURES) {
+                "Find it in ${PhoneMode.gestureSettingsPath()}. Then swipe up from the bottom to go home and swipe in from the side to go back, like an iPhone."
+            } else if (next == PhoneMode.Step.HOME) {
+                "Pick \u201CiOSify Home\u201D and make it the default. Your apps stay exactly as they are."
+            } else {
+                "Switch greyed out? Android does that for apps installed from an APK. Open App Info, tap \u22EE and choose \u201CAllow restricted settings\u201D, then try again."
+            },
+            action = if (next == PhoneMode.Step.NOTIFICATIONS || next == PhoneMode.Step.ACCESSIBILITY) "Open App Info" to onAppInfo else null,
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+    BottomBar {
+        PrimaryButton("Continue", Icons.AutoMirrored.Filled.ArrowForward, onClick = onContinue)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (next == PhoneMode.Step.GESTURES) TextAction("Skip this step", Color.White, onSkip)
+            Spacer(Modifier.weight(1f))
+            if (busy) CircularProgressIndicator(color = Secondary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            else TextAction("Cancel", Secondary, onCancel)
+        }
+    }
+}
+
+@Composable
+private fun StepCard(step: PhoneMode.Step, isDone: Boolean, isSkipped: Boolean, isCurrent: Boolean) {
+    val (icon, tint) = stepIcon(step)
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (isCurrent) IOSColors.Blue.copy(alpha = 0.12f) else Glass)
+            .border(if (isCurrent) 1.5.dp else 1.dp, if (isCurrent) IOSColors.Blue.copy(alpha = 0.8f) else GlassBorder, shape)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(if (isDone || isCurrent) tint else tint.copy(alpha = 0.35f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                step.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp,
+                color = if (isDone || isCurrent) Color.White else Color.White.copy(alpha = 0.6f),
+            )
+            Text(
+                when {
+                    isDone -> "Done"
+                    isSkipped -> "Skipped"
+                    else -> step.detail
+                },
+                fontSize = 13.5.sp, color = Secondary, lineHeight = 18.sp,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        when {
+            isDone -> Box(
+                Modifier.size(26.dp).clip(CircleShape).background(IOSColors.Green),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            isCurrent -> Text(
+                "Next", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(IOSColors.Blue).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoCard(text: String, action: Pair<String, () -> Unit>?) {
+    Row(
+        Modifier
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Glass)
+            .padding(14.dp),
+    ) {
+        Icon(Icons.Filled.Info, contentDescription = null, tint = Secondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(text, color = Secondary, fontSize = 13.5.sp, lineHeight = 18.sp)
+            if (action != null) {
+                Text(
+                    action.first, color = IOSColors.Blue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp).clickable(onClick = action.second),
+                )
             }
         }
     }
-    if (next == PhoneMode.Step.GESTURES) {
-        Text(
-            "Look for it in " + PhoneMode.gestureSettingsPath() + ". Then swipe up from the bottom to go home, " +
-                "and swipe in from the side to go back, just like an iPhone.",
-            color = Secondary, fontSize = 13.sp, lineHeight = 17.sp,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
-        )
-        Text(
-            "Skip this step", color = IOSColors.Blue, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 24.dp, top = 8.dp).clickable(onClick = onSkip),
-        )
-    } else if (next != PhoneMode.Step.HOME) {
-        Text(
-            "Is the iOSify switch greyed out? Android does that for apps installed from an APK. " +
-                "Open App Info, tap \u22EE, choose \u201CAllow restricted settings\u201D, then try again.",
-            color = Secondary, fontSize = 13.sp, lineHeight = 17.sp,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
-        )
-        Text(
-            "Open App Info", color = IOSColors.Blue, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 24.dp, top = 8.dp).clickable(onClick = onAppInfo),
-        )
-    }
-    Spacer(Modifier.weight(1f))
-    BigButton("Continue", IOSColors.Blue, Color.White, onClick = onContinue)
-    Spacer(Modifier.height(10.dp))
-    BigButton("Cancel", Color.Transparent, Secondary, loading = busy, onClick = onCancel)
-    Spacer(Modifier.height(12.dp))
 }
+
+// ---------------------------------------------------------------- 3. Converted
 
 @Composable
 private fun ColumnScope.DoneContent(
     previews: List<ImageBitmap>?,
     selected: Int,
+    savedWallpaper: Int,
     busy: Boolean,
     onSelect: (Int) -> Unit,
+    onApplyWallpaper: () -> Unit,
     onHome: () -> Unit,
     onBack: () -> Unit,
 ) {
-    Title(
-        "Your phone is an iPhone now",
-        "Swipe down from the top-right corner for Control Center, and from the top-left for notifications.",
-    )
-    Spacer(Modifier.height(26.dp))
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Box(
+            Modifier
+                .padding(start = 20.dp, top = 22.dp)
+                .size(58.dp)
+                .shadow(18.dp, CircleShape, ambientColor = IOSColors.Green, spotColor = IOSColors.Green)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(0xFF4CD964), Color(0xFF28A745)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
+        }
+        Heading("You\u2019re all set", "Your phone now looks and works like an iPhone.", Modifier.padding(top = 14.dp))
+
+        Column(
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Tip(Icons.Filled.Tune, IOSColors.Indigo, "Control Center", "Swipe down from the top-right corner")
+            Tip(Icons.Filled.Notifications, IOSColors.Red, "Notifications", "Swipe down from the top-left corner")
+            Tip(Icons.Filled.Lock, IOSColors.Teal, "Lock Screen", "Swipe up to open your phone")
+        }
+
+        SectionTitle("Wallpaper")
+        WallpaperCarousel(previews, selected, onSelect, previewHeight = 260.dp)
+        if (selected != savedWallpaper) {
+            Text(
+                "Apply ${WallpaperMaker.presets[selected].name}",
+                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 10.dp)
+                    .bouncyClick(onClick = onApplyWallpaper)
+                    .clip(RoundedCornerShape(50))
+                    .background(IOSColors.Blue)
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+            )
+        }
+
+        SectionTitle("Appearance")
+        AppearancePicker()
+        Spacer(Modifier.height(16.dp))
+    }
+    BottomBar {
+        PrimaryButton("Go to Home Screen", Icons.Filled.Home, onClick = onHome)
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton("Back to Android", IOSColors.Red, loading = busy, onClick = onBack)
+    }
+}
+
+@Composable
+private fun Tip(icon: ImageVector, tint: Color, title: String, detail: String) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Glass).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = Secondary, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
     Text(
-        "Wallpaper", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 20.dp, bottom = 12.dp),
+        text, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+        modifier = Modifier.padding(start = 20.dp, top = 28.dp, bottom = 12.dp),
     )
-    WallpaperCarousel(previews, selected, onSelect, width = 112.dp)
-    Text(
-        "Appearance", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 20.dp, top = 26.dp, bottom = 12.dp),
-    )
-    AppearancePicker()
-    Spacer(Modifier.weight(1f))
-    BigButton("Go to Home Screen", IOSColors.Blue, Color.White, onClick = onHome)
-    Spacer(Modifier.height(10.dp))
-    BigButton("Back to Android", CardDark, IOSColors.Red, loading = busy, onClick = onBack)
-    Spacer(Modifier.height(20.dp))
 }
 
 /** Light / Dark / Automatic (follows the phone's dark theme), like iOS Display & Brightness. */
@@ -339,55 +587,87 @@ private fun AppearancePicker() {
         Modifier
             .padding(horizontal = 20.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(CardDark)
-            .padding(3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Glass)
+            .padding(4.dp)
     ) {
-        listOf(Appearance.LIGHT to "Light", Appearance.DARK to "Dark", Appearance.AUTO to "Automatic").forEach { (value, label) ->
-            val selected = value == current
-            Box(
+        listOf(
+            Triple(Appearance.LIGHT, "Light", Icons.Filled.LightMode),
+            Triple(Appearance.DARK, "Dark", Icons.Filled.DarkMode),
+            Triple(Appearance.AUTO, "Auto", Icons.Filled.AutoMode),
+        ).forEach { (value, label, icon) ->
+            val isSelected = value == current
+            Column(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (selected) Color(0xFF636366) else Color.Transparent)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isSelected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                     .clickable { Prefs.setAppearance(value) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                Icon(icon, contentDescription = null, tint = if (isSelected) Color.White else Secondary, modifier = Modifier.size(20.dp))
                 Text(
-                    label, color = Color.White, fontSize = 15.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    label, color = if (isSelected) Color.White else Secondary, fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
     }
 }
 
-@Composable
-private fun Title(title: String, subtitle: String) {
-    Text(
-        title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp),
-    )
-    Text(
-        subtitle, color = Secondary, fontSize = 15.sp, lineHeight = 20.sp,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
-    )
-}
+// ---------------------------------------------------------------- Shared pieces
 
+/**
+ * Swipeable wallpaper carousel: the selected one sits large in the middle, its neighbours shrink and
+ * fade at the sides. Tapping a neighbour scrolls to it.
+ */
 @Composable
-private fun WallpaperCarousel(previews: List<ImageBitmap>?, selected: Int, onSelect: (Int) -> Unit, width: Dp = 150.dp) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        itemsIndexed(WallpaperMaker.presets) { i, preset ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PhonePreview(previews?.getOrNull(i), i == selected, width) { onSelect(i) }
-                Text(
-                    preset.name, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp),
-                    color = if (i == selected) Color.White else Secondary,
-                    fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal,
+private fun WallpaperCarousel(previews: List<ImageBitmap>?, selected: Int, onSelect: (Int) -> Unit, previewHeight: Dp) {
+    val scope = rememberCoroutineScope()
+    val presets = WallpaperMaker.presets
+    val pagerState = rememberPagerState(initialPage = selected.coerceIn(0, presets.lastIndex)) { presets.size }
+    val select by rememberUpdatedState(onSelect)
+    LaunchedEffect(pagerState) { snapshotFlow { pagerState.settledPage }.collect { select(it) } }
+    val previewWidth = previewHeight * (150f / 324f)
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val side = ((maxWidth - previewWidth) / 2).coerceAtLeast(0.dp)
+            HorizontalPager(
+                state = pagerState,
+                contentPadding = PaddingValues(horizontal = side),
+                pageSpacing = 14.dp,
+                modifier = Modifier.fillMaxWidth().height(previewHeight + 12.dp),
+            ) { page ->
+                val offset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    PhonePreview(
+                        previews?.getOrNull(page), previewWidth,
+                        Modifier.graphicsLayer {
+                            val s = 1f - 0.14f * offset
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.5f * offset
+                        },
+                    ) { scope.launch { pagerState.animateScrollToPage(page) } }
+                }
+            }
+        }
+        Text(
+            presets[pagerState.currentPage].name, color = Color.White, fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp),
+        )
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            presets.indices.forEach { i ->
+                val active = i == pagerState.currentPage
+                Box(
+                    Modifier
+                        .height(6.dp)
+                        .width(if (active) 18.dp else 6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.3f))
                 )
             }
         }
@@ -396,22 +676,33 @@ private fun WallpaperCarousel(previews: List<ImageBitmap>?, selected: Int, onSel
 
 /** A wallpaper shown as a little iPhone home screen, drawn at [width] (designed at 150dp). */
 @Composable
-private fun PhonePreview(image: ImageBitmap?, selected: Boolean, width: Dp, onClick: () -> Unit) {
+private fun PhonePreview(image: ImageBitmap?, width: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val f = width / 150.dp
-    val shape = RoundedCornerShape(24.dp * f)
+    val shape = RoundedCornerShape(26.dp * f)
     Box(
-        Modifier
+        modifier
             .width(width)
             .aspectRatio(150f / 324f)
+            .shadow(20.dp, shape)
             .bouncyClick(onClick = onClick)
             .clip(shape)
             .background(Color(0xFF2C2C2E))
-            .border(if (selected) 3.dp else 1.dp, if (selected) IOSColors.Blue else Color.White.copy(alpha = 0.15f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
     ) {
         if (image != null) Image(image, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        // Dynamic Island and time.
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 7.dp * f)
+                .width(42.dp * f)
+                .height(12.dp * f)
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black)
+        )
         Text(
-            "9:41", color = Color.White, fontSize = 11.sp * f, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp * f, top = 9.dp * f),
+            "9:41", color = Color.White, fontSize = 10.sp * f, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp * f, top = 6.dp * f),
         )
         Column(
             Modifier.align(Alignment.TopCenter).padding(top = 34.dp * f, start = 14.dp * f, end = 14.dp * f),
@@ -434,30 +725,60 @@ private fun PhonePreview(image: ImageBitmap?, selected: Boolean, width: Dp, onCl
                 .clip(RoundedCornerShape(14.dp * f))
                 .background(Color.White.copy(alpha = 0.26f))
         )
-        if (selected) {
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(8.dp * f).size(24.dp * f).clip(CircleShape).background(IOSColors.Blue),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp * f))
+    }
+}
+
+/** Pinned area at the bottom for the main buttons; it never scrolls away. */
+@Composable
+private fun BottomBar(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp), content = content)
+}
+
+@Composable
+private fun PrimaryButton(text: String, icon: ImageVector?, loading: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .bouncyClick(enabled = !loading, onClick = onClick)
+            .shadow(16.dp, RoundedCornerShape(18.dp), ambientColor = IOSColors.Blue, spotColor = IOSColors.Blue)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF5E5CE6)))),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
+        } else {
+            Text(text, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+            if (icon != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }
 }
 
 @Composable
-private fun BigButton(text: String, background: Color, content: Color, loading: Boolean = false, onClick: () -> Unit) {
+private fun SecondaryButton(text: String, color: Color, loading: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
-            .padding(horizontal = 20.dp)
             .fillMaxWidth()
-            .height(56.dp)
+            .height(52.dp)
             .bouncyClick(enabled = !loading, onClick = onClick)
-            .clip(RoundedCornerShape(16.dp))
-            .background(background),
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.08f)),
         contentAlignment = Alignment.Center,
     ) {
-        if (loading) CircularProgressIndicator(color = content, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
-        else Text(text, color = content, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        if (loading) CircularProgressIndicator(color = color, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+        else Text(text, color = color, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
+}
+
+@Composable
+private fun TextAction(text: String, color: Color, onClick: () -> Unit) {
+    Text(
+        text, color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+    )
 }

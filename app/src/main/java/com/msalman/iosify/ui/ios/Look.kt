@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import com.msalman.iosify.R
 import com.msalman.iosify.data.Appearance
 import com.msalman.iosify.data.Prefs
@@ -102,7 +104,12 @@ fun ProvideIOSLook(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalIOSLook provides if (dark) DarkLook else LightLook,
         // Every Text inside uses the iOS-style font unless it sets its own family.
-        LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = IOSFont),
+        // Slightly tight tracking like iOS; no inherited Material line height or spacing.
+        LocalTextStyle provides LocalTextStyle.current.copy(
+            fontFamily = IOSFont,
+            letterSpacing = (-0.2).sp,
+            lineHeight = TextUnit.Unspecified,
+        ),
         content = content,
     )
 }
