@@ -17,6 +17,7 @@
     <!-- Home screen -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Android 11+ only shows apps the manifest asks about: launchable apps, plus the dock defaults. -->
     <queries>

@@ -134,8 +134,19 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
 
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { onRefresh() }
 
+    // Last, one tap on Android's own "Allow" keeps iOSify from being stopped to save battery.
+    val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        PhoneMode.goHome(context)
+    }
+
+    fun finishSetup() {
+        val intent = PhoneMode.keepRunningIntent(context)
+        if (intent == null || runCatching { batteryLauncher.launch(intent) }.isFailure) PhoneMode.goHome(context)
+    }
+
     fun startStep(step: PhoneMode.Step) {
         launchedStep = step.name
+        PhoneMode.awaiting = step
         if (step == PhoneMode.Step.HOME && Build.VERSION.SDK_INT >= 29) {
             val rm = context.getSystemService(RoleManager::class.java)
             if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)) {
@@ -157,7 +168,7 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
             launchedStep = null
             delay(350)
             val n = PhoneMode.nextStep(context)
-            if (n != null) startStep(n) else PhoneMode.goHome(context)
+            if (n != null) startStep(n) else finishSetup()
         }
     }
 

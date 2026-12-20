@@ -26,8 +26,8 @@ import com.msalman.iosify.wallpaper.WallpaperMaker
  */
 object PhoneMode {
     enum class Step(val title: String, val detail: String) {
-        NOTIFICATIONS("Notifications", "Turn on iOSify in Notification access"),
         ACCESSIBILITY("Status Bar & Control Center", "Tap iOSify, then turn it on (or off and on again)"),
+        NOTIFICATIONS("Notifications", "Turn on iOSify in Notification access"),
         HOME("Home Screen", "Choose iOSify Home as your home app"),
     }
 
@@ -36,6 +36,24 @@ object PhoneMode {
         // Switched on is not enough: Android stops it if the app is killed (e.g. swiped away on Xiaomi).
         Step.ACCESSIBILITY -> IOSAccessibilityService.isEnabled(context) && IOSAccessibilityService.instance != null
         Step.HOME -> isDefaultHome(context)
+    }
+
+    /**
+     * The step whose settings page is open right now. When its switch turns on, the service it
+     * starts brings iOSify straight back, so the user never has to find the way back themselves.
+     */
+    @Volatile var awaiting: Step? = null
+
+    /** Called by a service as soon as Android starts it: returns to iOSify if the user was turning it on. */
+    fun onSwitchedOn(context: Context, step: Step) {
+        if (awaiting != step) return
+        awaiting = null
+        runCatching {
+            context.startActivity(
+                Intent(context, com.msalman.iosify.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
+        }
     }
 
     /** The first step still to do. [skipped] holds optional steps the user chose to skip. */
@@ -68,8 +86,26 @@ object PhoneMode {
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             }
         }
-        Step.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        Step.ACCESSIBILITY -> {
+            // Many phones scroll to and highlight iOSify in the list when given its name.
+            val key = ComponentName(context, IOSAccessibilityService::class.java).flattenToString()
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .putExtra(":settings:fragment_args_key", key)
+                .putExtra(":settings:show_fragment_args", android.os.Bundle().apply { putString(":settings:fragment_args_key", key) })
+        }
         Step.HOME -> Intent(Settings.ACTION_HOME_SETTINGS)
+    }
+
+    /**
+     * Android's one-tap "Allow" dialog for running in the background, or null when iOSify already
+     * may. Without it, battery savers (especially on Xiaomi) stop the status bar and home bar.
+     */
+    @android.annotation.SuppressLint("BatteryLife")
+    fun keepRunningIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < 23) return null
+        val pm = context.getSystemService(android.os.PowerManager::class.java) ?: return null
+        if (pm.isIgnoringBatteryOptimizations(context.packageName)) return null
+        return Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
     }
 
     fun appInfoIntent(context: Context) =

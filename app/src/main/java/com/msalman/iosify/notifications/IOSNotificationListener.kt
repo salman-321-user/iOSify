@@ -25,6 +25,7 @@ class IOSNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         instance = this
         Prefs.init(this)
+        com.msalman.iosify.mode.PhoneMode.onSwitchedOn(this, com.msalman.iosify.mode.PhoneMode.Step.NOTIFICATIONS)
         AppRepository.start(this)
         NotificationStore.connected.value = true
         refresh()

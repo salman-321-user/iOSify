@@ -112,6 +112,7 @@ class IOSAccessibilityService : AccessibilityService() {
         instance = this
         running.value = true
         Prefs.init(this)
+        com.msalman.iosify.mode.PhoneMode.onSwitchedOn(this, com.msalman.iosify.mode.PhoneMode.Step.ACCESSIBILITY)
         AppRepository.start(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         ignoredPackages = buildSet {
