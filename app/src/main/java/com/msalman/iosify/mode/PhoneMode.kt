@@ -27,13 +27,14 @@ import com.msalman.iosify.wallpaper.WallpaperMaker
 object PhoneMode {
     enum class Step(val title: String, val detail: String) {
         NOTIFICATIONS("Notifications", "Turn on iOSify in Notification access"),
-        ACCESSIBILITY("Status Bar & Control Center", "Tap iOSify, then turn it on"),
+        ACCESSIBILITY("Status Bar & Control Center", "Tap iOSify, then turn it on (or off and on again)"),
         HOME("Home Screen", "Choose iOSify Home as your home app"),
     }
 
     fun isDone(context: Context, step: Step): Boolean = when (step) {
         Step.NOTIFICATIONS -> NotificationStore.isAccessGranted(context)
-        Step.ACCESSIBILITY -> IOSAccessibilityService.isEnabled(context)
+        // Switched on is not enough: Android stops it if the app is killed (e.g. swiped away on Xiaomi).
+        Step.ACCESSIBILITY -> IOSAccessibilityService.isEnabled(context) && IOSAccessibilityService.instance != null
         Step.HOME -> isDefaultHome(context)
     }
 
