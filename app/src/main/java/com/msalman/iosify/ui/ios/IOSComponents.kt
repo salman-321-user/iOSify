@@ -158,7 +158,7 @@ fun IOSSearchField(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
+                textStyle = TextStyle(color = Color.White, fontSize = 17.sp, fontFamily = IOSFont),
                 cursorBrush = SolidColor(IOSColors.Blue),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),

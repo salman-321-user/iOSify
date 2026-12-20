@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import com.msalman.iosify.data.AppRepository
 import com.msalman.iosify.data.Prefs
 import com.msalman.iosify.setup.MainScreen
+import com.msalman.iosify.ui.ios.ProvideIOSLook
 import com.msalman.iosify.ui.theme.IOSifyTheme
 
 /** The iOSify app: choose a wallpaper, convert to iPhone, and back to Android. */
@@ -26,7 +27,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             IOSifyTheme {
-                MainScreen(resumeTick.intValue, onRefresh = { resumeTick.intValue++ })
+                ProvideIOSLook { MainScreen(resumeTick.intValue, onRefresh = { resumeTick.intValue++ }) }
             }
         }
     }

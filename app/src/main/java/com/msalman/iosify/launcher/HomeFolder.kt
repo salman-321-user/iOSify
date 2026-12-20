@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.msalman.iosify.data.AppEntry
 import com.msalman.iosify.data.Folder
 import com.msalman.iosify.ui.ios.IOSColors
+import com.msalman.iosify.ui.ios.IOSFont
 import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.SquircleShape
 import com.msalman.iosify.ui.ios.pointerSwallow
@@ -168,7 +169,7 @@ fun HomeFolderOverlay(
                 value = name,
                 onValueChange = { name = it.take(30) },
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                textStyle = TextStyle(color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, fontFamily = IOSFont),
                 cursorBrush = SolidColor(IOSColors.Blue),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),

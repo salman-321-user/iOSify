@@ -56,9 +56,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.data.AppEntry
+import com.msalman.iosify.ui.ios.IOSFont
 import com.msalman.iosify.ui.ios.SquircleShape
 
 private val LabelStyle = TextStyle(
+    fontFamily = IOSFont,
     color = Color.White,
     fontSize = 11.5.sp,
     textAlign = TextAlign.Center,

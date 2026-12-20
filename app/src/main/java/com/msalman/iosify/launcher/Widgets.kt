@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msalman.iosify.ui.ios.IOSColors
+import com.msalman.iosify.ui.ios.IOSFont
 import com.msalman.iosify.ui.ios.LocalIOSLook
 import com.msalman.iosify.ui.ios.bouncyClick
 import com.msalman.iosify.ui.ios.pointerSwallow
@@ -168,7 +169,7 @@ private fun ClockWidget(modifier: Modifier) {
                     strokeWidth = if (i % 5 == 0) r * 0.025f else r * 0.012f,
                 )
             }
-            val style = TextStyle(color = ink, fontSize = (r * 0.2f).toSp(), fontWeight = FontWeight.Medium)
+            val style = TextStyle(color = ink, fontSize = (r * 0.2f).toSp(), fontWeight = FontWeight.Medium, fontFamily = IOSFont)
             for (n in 1..12) {
                 val a = Math.toRadians(n * 30.0 - 90)
                 val layout = measurer.measure(n.toString(), style)

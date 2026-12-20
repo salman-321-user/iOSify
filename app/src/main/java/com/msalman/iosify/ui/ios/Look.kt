@@ -8,7 +8,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import com.msalman.iosify.R
 import com.msalman.iosify.data.Appearance
 import com.msalman.iosify.data.Prefs
 
@@ -65,6 +70,17 @@ val DarkLook = IOSLook(
 
 val LocalIOSLook = staticCompositionLocalOf { LightLook }
 
+/**
+ * Inter, an open-source font (SIL Open Font License, licence in assets/licenses) drawn in the same
+ * style as Apple's San Francisco, which may only be used on Apple devices.
+ */
+val IOSFont = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+)
+
 /** Whether dark mode is on, for code outside Compose (e.g. drawing app icons). */
 fun isDarkMode(context: Context): Boolean = when (Prefs.appearance.value) {
     Appearance.LIGHT -> false
@@ -83,5 +99,10 @@ fun ProvideIOSLook(content: @Composable () -> Unit) {
         Appearance.DARK -> true
         Appearance.AUTO -> systemDark
     }
-    CompositionLocalProvider(LocalIOSLook provides if (dark) DarkLook else LightLook, content = content)
+    CompositionLocalProvider(
+        LocalIOSLook provides if (dark) DarkLook else LightLook,
+        // Every Text inside uses the iOS-style font unless it sets its own family.
+        LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = IOSFont),
+        content = content,
+    )
 }
