@@ -138,7 +138,7 @@ private fun defaultDockKeys(context: Context, apps: List<AppEntry>): List<String
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
+fun LauncherRoot(homeEvents: SharedFlow<Unit>) {
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
@@ -402,7 +402,6 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     // Dark mode icons are redrawn on a dark background.
     LaunchedEffect(look.dark) { AppRepository.setDarkIcons(look.dark) }
     val dim by animateFloatAsState(if (overlayOpen) 1f else 0f, tween(260), label = "dim")
-    LaunchedEffect(overlayOpen) { setWindowBlur(if (overlayOpen) 50 else 0) }
 
     Box(
         Modifier
@@ -436,6 +435,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 }
             }
     ) {
+        HomeWallpaper(blurred = dim)
         if (look.wallpaperDim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.wallpaperDim)))
         Column(
             Modifier

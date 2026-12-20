@@ -2,7 +2,6 @@ package com.msalman.iosify.launcher
 
 import android.content.Intent
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -36,7 +35,7 @@ class LauncherActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
         })
-        setContent { ProvideIOSLook { LauncherRoot(homeEvents, ::setWindowBlur) } }
+        setContent { ProvideIOSLook { LauncherRoot(homeEvents) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -65,10 +64,5 @@ class LauncherActivity : ComponentActivity() {
         } else {
             controller.show(WindowInsetsCompat.Type.navigationBars())
         }
-    }
-
-    /** Blurs the wallpaper behind the window (Android 12+) while search or a menu is open. */
-    private fun setWindowBlur(radius: Int) {
-        if (Build.VERSION.SDK_INT >= 31) runCatching { window.setBackgroundBlurRadius(radius) }
     }
 }

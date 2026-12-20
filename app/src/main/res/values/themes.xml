@@ -3,10 +3,10 @@
 
     <style name="Theme.IOSify" parent="android:Theme.Material.Light.NoActionBar" />
 
-    <!-- Home screen: transparent window over the system wallpaper. -->
+    <!-- Home screen: draws its own iPhone wallpaper, so the phone's wallpaper is never changed. -->
     <style name="Theme.IOSify.Launcher" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowShowWallpaper">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowBackground">@android:color/black</item>
         <item name="android:colorBackgroundCacheHint">@null</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

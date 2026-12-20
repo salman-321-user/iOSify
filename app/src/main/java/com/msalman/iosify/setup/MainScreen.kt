@@ -216,14 +216,9 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
                             previews, selected, savedWallpaper, busy,
                             onSelect = { selected = it },
                             onApplyWallpaper = {
-                                val index = selected
-                                scope.launch {
-                                    val ok = WallpaperMaker.apply(activity, WallpaperMaker.presets[index])
-                                    if (ok) Prefs.setWallpaperIndex(index)
-                                    Toast.makeText(
-                                        context, if (ok) "Wallpaper changed" else "Couldn't set the wallpaper", Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
+                                // Only iOSify's own screens show it; the phone's wallpaper is left alone.
+                                Prefs.setWallpaperIndex(selected)
+                                Toast.makeText(context, "Wallpaper changed", Toast.LENGTH_SHORT).show()
                             },
                             onHome = { PhoneMode.goHome(context) },
                             onBack = ::backToAndroid,

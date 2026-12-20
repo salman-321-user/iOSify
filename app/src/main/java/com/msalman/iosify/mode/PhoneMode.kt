@@ -74,11 +74,12 @@ object PhoneMode {
     fun appInfoIntent(context: Context) =
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
 
-    /** Applies the wallpaper and switches iPhone mode on; the steps the user must do come after. */
+    /**
+     * Switches iPhone mode on; the steps the user must do come after. The chosen wallpaper is drawn
+     * by iOSify's own home and lock screens, so the phone's real wallpaper is never changed.
+     */
     suspend fun convert(activity: Activity, presetIndex: Int) {
         Prefs.setWallpaperIndex(presetIndex)
-        WallpaperMaker.backup(activity)
-        WallpaperMaker.apply(activity, WallpaperMaker.presets[presetIndex])
         setLauncherEnabled(activity, true)
         Prefs.setIphoneMode(true)
         // Notification access stays granted after going back to Android, so reconnect without asking.
@@ -89,7 +90,10 @@ object PhoneMode {
         }
     }
 
-    /** Back to Android: removes the overlays, hands the home screen back and restores the wallpaper. */
+    /**
+     * Back to Android: removes the overlays and hands the home screen back. Older versions of iOSify
+     * replaced the phone's wallpaper; if one of them saved a copy, it is put back.
+     */
     suspend fun revert(activity: Activity) {
         Prefs.setIphoneMode(false)
         IOSAccessibilityService.instance?.turnOff()

@@ -1,6 +1,5 @@
 package com.msalman.iosify.wallpaper
 
-import android.app.Activity
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -11,9 +10,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.graphics.drawable.BitmapDrawable
-import android.os.Build
-import android.util.DisplayMetrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -90,59 +86,19 @@ object WallpaperMaker {
         presets.map { render(widthPx, h, it) }
     }
 
-    private fun screenSize(activity: Activity): Pair<Int, Int> {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val b = activity.windowManager.maximumWindowMetrics.bounds
-            return b.width() to b.height()
-        }
-        val m = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        activity.windowManager.defaultDisplay.getRealMetrics(m)
-        return m.widthPixels to m.heightPixels
-    }
-
-    /** Sets [preset] as both home and lock screen wallpaper. */
-    suspend fun apply(activity: Activity, preset: Preset): Boolean = withContext(Dispatchers.Default) {
-        val (w, h) = screenSize(activity)
-        val bmp = render(w, h, preset)
-        try {
-            WallpaperManager.getInstance(activity)
-                .setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
-            true
-        } catch (_: Exception) {
-            false
-        } finally {
-            bmp.recycle()
-        }
-    }
-
     private fun backupFile(context: Context) = File(context.filesDir, "android_wallpaper.png")
 
     /**
-     * Keeps a copy of the current wallpaper before converting. Newer Android versions don't let
-     * apps read the wallpaper; then nothing is saved and [restore] falls back to the default one.
+     * Older versions of iOSify replaced the phone's wallpaper and kept a copy of the old one.
+     * If such a copy exists it is put back; otherwise the phone's wallpaper is never touched.
      */
-    suspend fun backup(context: Context) = withContext(Dispatchers.IO) {
-        val file = backupFile(context)
-        if (file.exists()) return@withContext
-        runCatching {
-            @Suppress("MissingPermission")
-            val drawable = WallpaperManager.getInstance(context).drawable as? BitmapDrawable ?: return@runCatching
-            file.outputStream().use { drawable.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
-    }
-
-    /** Puts back the wallpaper from before converting, or the phone's default one. */
     suspend fun restore(context: Context) = withContext(Dispatchers.IO) {
-        val wm = WallpaperManager.getInstance(context)
         val file = backupFile(context)
+        if (!file.exists()) return@withContext
         runCatching {
-            val saved = if (file.exists()) BitmapFactory.decodeFile(file.path) else null
-            if (saved != null) {
-                wm.setBitmap(saved, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
-            } else {
-                wm.clear(WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
-            }
+            val saved = BitmapFactory.decodeFile(file.path) ?: return@runCatching
+            WallpaperManager.getInstance(context)
+                .setBitmap(saved, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
         }
         file.delete()
     }
