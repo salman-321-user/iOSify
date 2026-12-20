@@ -126,10 +126,7 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
     var selected by rememberSaveable { mutableIntStateOf(savedWallpaper) }
     var busy by remember { mutableStateOf(false) }
     var launchedStep by rememberSaveable { mutableStateOf<String?>(null) }
-    // Swipe gestures are optional: some phones hide the switch, so the user may skip that step.
-    var skipGestures by rememberSaveable { mutableStateOf(false) }
-    val skipped = if (skipGestures) setOf(PhoneMode.Step.GESTURES) else emptySet()
-    val next = remember(refreshTick, iphoneMode, busy, skipGestures) { if (iphoneMode) PhoneMode.nextStep(context, skipped) else null }
+    val next = remember(refreshTick, iphoneMode, busy) { if (iphoneMode) PhoneMode.nextStep(context) else null }
 
     val previews by produceState<List<ImageBitmap>?>(null) {
         value = WallpaperMaker.previews(with(density) { 240.dp.roundToPx() }).map { it.asImageBitmap() }
@@ -146,13 +143,9 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
                 return
             }
         }
-        val intents = if (step == PhoneMode.Step.GESTURES) PhoneMode.gestureSettingsIntents()
-        else listOf(PhoneMode.settingsIntent(context, step), Intent(Settings.ACTION_SETTINGS))
-        // Try each screen in turn until one opens.
-        intents.firstOrNull { intent -> runCatching { context.startActivity(intent) }.isSuccess }
-        if (step == PhoneMode.Step.GESTURES) {
-            Toast.makeText(context, PhoneMode.gestureSettingsPath(), Toast.LENGTH_LONG).show()
-        }
+        // Try iOSify's own switch first, then the settings home page.
+        listOf(PhoneMode.settingsIntent(context, step), Intent(Settings.ACTION_SETTINGS))
+            .firstOrNull { intent -> runCatching { context.startActivity(intent) }.isSuccess }
     }
 
     // Coming back from a settings page: if that switch is now on, go straight to the next one,
@@ -163,7 +156,7 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
         if (PhoneMode.isDone(context, PhoneMode.Step.valueOf(last))) {
             launchedStep = null
             delay(350)
-            val n = PhoneMode.nextStep(context, skipped)
+            val n = PhoneMode.nextStep(context)
             if (n != null) startStep(n) else PhoneMode.goHome(context)
         }
     }
@@ -212,15 +205,8 @@ fun MainScreen(refreshTick: Int, onRefresh: () -> Unit) {
                         1 -> next?.let { step ->
                             StepsContent(
                                 step,
-                                skipped = skipped,
                                 busy = busy,
                                 onContinue = { startStep(step) },
-                                onSkip = {
-                                    skipGestures = true
-                                    launchedStep = null
-                                    PhoneMode.nextStep(context, setOf(PhoneMode.Step.GESTURES))?.let(::startStep)
-                                        ?: PhoneMode.goHome(context)
-                                },
                                 onAppInfo = { runCatching { context.startActivity(PhoneMode.appInfoIntent(context)) } },
                                 onCancel = ::backToAndroid,
                             )
@@ -331,7 +317,7 @@ private fun ColumnScope.PickerContent(
     BottomBar {
         PrimaryButton("Convert to iPhone", Icons.Filled.PhoneIphone, loading = busy, onClick = onConvert)
         Text(
-            "Takes about a minute \u00B7 4 quick switches",
+            "Takes about a minute \u00B7 3 quick switches",
             color = Secondary, fontSize = 13.sp, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         )
@@ -343,24 +329,21 @@ private fun ColumnScope.PickerContent(
 private fun stepIcon(step: PhoneMode.Step): Pair<ImageVector, Color> = when (step) {
     PhoneMode.Step.NOTIFICATIONS -> Icons.Filled.Notifications to IOSColors.Red
     PhoneMode.Step.ACCESSIBILITY -> Icons.Filled.Tune to IOSColors.Indigo
-    PhoneMode.Step.GESTURES -> Icons.Filled.Swipe to IOSColors.Orange
     PhoneMode.Step.HOME -> Icons.Filled.Home to IOSColors.Blue
 }
 
 @Composable
 private fun ColumnScope.StepsContent(
     next: PhoneMode.Step,
-    skipped: Set<PhoneMode.Step>,
     busy: Boolean,
     onContinue: () -> Unit,
-    onSkip: () -> Unit,
     onAppInfo: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
     val steps = PhoneMode.Step.entries
-    val done = steps.map { it !in skipped && PhoneMode.isDone(context, it) }
-    val finished = done.count { it } + skipped.size
+    val done = steps.map { PhoneMode.isDone(context, it) }
+    val finished = done.count { it }
     val progress by animateFloatAsState(finished.toFloat() / steps.size, tween(500), label = "progress")
 
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -391,13 +374,11 @@ private fun ColumnScope.StepsContent(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             steps.forEachIndexed { i, step ->
-                StepCard(step, isDone = done[i], isSkipped = step in skipped, isCurrent = step == next)
+                StepCard(step, isDone = done[i], isCurrent = step == next)
             }
         }
         InfoCard(
-            if (next == PhoneMode.Step.GESTURES) {
-                "Find it in ${PhoneMode.gestureSettingsPath()}. Then swipe up from the bottom to go home and swipe in from the side to go back, like an iPhone."
-            } else if (next == PhoneMode.Step.HOME) {
+            if (next == PhoneMode.Step.HOME) {
                 "Pick \u201CiOSify Home\u201D and make it the default. Your apps stay exactly as they are."
             } else {
                 "Switch greyed out? Android does that for apps installed from an APK. Open App Info, tap \u22EE and choose \u201CAllow restricted settings\u201D, then try again."
@@ -409,7 +390,6 @@ private fun ColumnScope.StepsContent(
     BottomBar {
         PrimaryButton("Continue", Icons.AutoMirrored.Filled.ArrowForward, onClick = onContinue)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (next == PhoneMode.Step.GESTURES) TextAction("Skip this step", Color.White, onSkip)
             Spacer(Modifier.weight(1f))
             if (busy) CircularProgressIndicator(color = Secondary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             else TextAction("Cancel", Secondary, onCancel)
@@ -418,7 +398,7 @@ private fun ColumnScope.StepsContent(
 }
 
 @Composable
-private fun StepCard(step: PhoneMode.Step, isDone: Boolean, isSkipped: Boolean, isCurrent: Boolean) {
+private fun StepCard(step: PhoneMode.Step, isDone: Boolean, isCurrent: Boolean) {
     val (icon, tint) = stepIcon(step)
     val shape = RoundedCornerShape(20.dp)
     Row(
@@ -443,11 +423,7 @@ private fun StepCard(step: PhoneMode.Step, isDone: Boolean, isSkipped: Boolean, 
                 color = if (isDone || isCurrent) Color.White else Color.White.copy(alpha = 0.6f),
             )
             Text(
-                when {
-                    isDone -> "Done"
-                    isSkipped -> "Skipped"
-                    else -> step.detail
-                },
+                if (isDone) "Done" else step.detail,
                 fontSize = 13.5.sp, color = Secondary, lineHeight = 18.sp,
             )
         }
@@ -522,6 +498,7 @@ private fun ColumnScope.DoneContent(
             Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Tip(Icons.Filled.Swipe, IOSColors.Orange, "Go Home", "Swipe up from the bottom \u00B7 hold for your apps")
             Tip(Icons.Filled.Tune, IOSColors.Indigo, "Control Center", "Swipe down from the top-right corner")
             Tip(Icons.Filled.Notifications, IOSColors.Red, "Notifications", "Swipe down from the top-left corner")
             Tip(Icons.Filled.Lock, IOSColors.Teal, "Lock Screen", "Swipe up to open your phone")

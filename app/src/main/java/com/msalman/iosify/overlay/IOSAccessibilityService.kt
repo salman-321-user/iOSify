@@ -57,6 +57,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.launch
 
 /**
@@ -128,7 +132,7 @@ class IOSAccessibilityService : AccessibilityService() {
         }
         registerScreenReceiver()
         scope.launch {
-            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeBannerNow(); removeLockNow(); removeStatusWindow() } }
+            Prefs.iphoneMode.collect { on -> if (on) updateStatusWindow() else { hidePanel(); removeBannerNow(); removeLockNow(); removeGestureWindows(); removeStatusWindow() } }
         }
     }
 
@@ -155,7 +159,10 @@ class IOSAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::wm.isInitialized) updateStatusWindow()
+        if (::wm.isInitialized) {
+            updateStatusWindow()
+            updateGestureWindows()
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -173,6 +180,7 @@ class IOSAccessibilityService : AccessibilityService() {
         removePanelNow()
         removeBannerNow()
         removeLockNow()
+        removeGestureWindows()
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
         removeStatusWindow()
@@ -217,9 +225,95 @@ class IOSAccessibilityService : AccessibilityService() {
             wm.addView(view, params)
             statusView = view
             statusOwner = owner
+            // The status window always exists in iPhone mode, so it watches the navigation bar:
+            // whether the phone uses buttons, how tall they are, and whether an app has hidden them.
+            ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+                val tappable = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.tappableElement())
+                val nav = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
+                navHeightPx = nav.bottom
+                navVisible.value = insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+                buttonsNav.value = tappable.bottom > 0
+                main.post { updateGestureWindows() }
+                insets
+            }
+            ViewCompat.requestApplyInsets(view)
         } catch (_: Exception) {
             owner.destroy()
         }
+    }
+
+    private val buttonsNav = MutableStateFlow(false)
+    private val navVisible = MutableStateFlow(true)
+    private var navHeightPx = 0
+    private val gestureWindows = mutableListOf<Pair<View, OverlayOwner>>()
+    private var gestureBarHeight = 0
+
+    /** Our home bar is see-through on our own home screen and where an app has hidden the buttons. */
+    private val clearBar by lazy {
+        combine(onLauncher, navVisible) { launcher, visible -> launcher || !visible }
+            .stateIn(scope, SharingStarted.Eagerly, false)
+    }
+
+    /**
+     * Adds the iPhone home bar and the two back edges while the phone shows navigation buttons,
+     * because many Xiaomi phones switch gestures off whenever another home app is chosen.
+     */
+    private fun updateGestureWindows() {
+        if (!::wm.isInitialized) return
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val wanted = Prefs.iphoneMode.value && buttonsNav.value && !landscape && navHeightPx > 0
+        if (!wanted) {
+            removeGestureWindows()
+            return
+        }
+        if (gestureWindows.isNotEmpty() && gestureBarHeight == navHeightPx) return
+        removeGestureWindows()
+        gestureBarHeight = navHeightPx
+        val edgeWidth = (18 * resources.displayMetrics.density).toInt()
+        val edgeHeight = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        addGestureWindow(WindowManager.LayoutParams.MATCH_PARENT, navHeightPx, Gravity.BOTTOM) {
+            HomeIndicatorBar(
+                clearBar,
+                onHome = { performGlobalAction(GLOBAL_ACTION_HOME) },
+                onRecents = { performGlobalAction(GLOBAL_ACTION_RECENTS) },
+            )
+        }
+        addGestureWindow(edgeWidth, edgeHeight, Gravity.START or Gravity.CENTER_VERTICAL) {
+            BackEdge(fromLeft = true) { performGlobalAction(GLOBAL_ACTION_BACK) }
+        }
+        addGestureWindow(edgeWidth, edgeHeight, Gravity.END or Gravity.CENTER_VERTICAL) {
+            BackEdge(fromLeft = false) { performGlobalAction(GLOBAL_ACTION_BACK) }
+        }
+    }
+
+    private fun addGestureWindow(width: Int, height: Int, gravity: Int, content: @Composable () -> Unit) {
+        val owner = OverlayOwner()
+        val view = createOverlayView(this, owner, content)
+        val params = WindowManager.LayoutParams(
+            width, height,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            this.gravity = gravity
+            coverSystemBars()
+        }
+        try {
+            wm.addView(view, params)
+            gestureWindows += view to owner
+        } catch (_: Exception) {
+            owner.destroy()
+        }
+    }
+
+    private fun removeGestureWindows() {
+        gestureWindows.forEach { (view, owner) ->
+            runCatching { wm.removeViewImmediate(view) }
+            owner.destroy()
+        }
+        gestureWindows.clear()
     }
 
     private fun removeStatusWindow() {

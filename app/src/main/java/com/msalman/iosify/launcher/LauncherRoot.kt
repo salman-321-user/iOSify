@@ -31,7 +31,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -135,6 +136,7 @@ private fun defaultDockKeys(context: Context, apps: List<AppEntry>): List<String
     return packages.mapNotNull { pkg -> apps.firstOrNull { it.component.packageName == pkg }?.key }.distinct()
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
     val context = LocalContext.current
@@ -534,7 +536,8 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                 onBounds = { dockBounds = it },
                 badges = badges,
             )
-            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+            // Room for the bottom bar even when the buttons are hidden, so the dock never sits under it.
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBarsIgnoringVisibility))
         }
 
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * dim)))

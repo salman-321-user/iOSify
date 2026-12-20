@@ -9,11 +9,13 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.msalman.iosify.data.AppRepository
 import com.msalman.iosify.data.Prefs
+import com.msalman.iosify.overlay.IOSAccessibilityService
 import com.msalman.iosify.ui.ios.ProvideIOSLook
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -47,11 +49,21 @@ class LauncherActivity : ComponentActivity() {
         if (hasFocus) hideSystemStatusBar()
     }
 
-    /** The home screen draws its own iOS status bar, so the system one is hidden here. */
+    /**
+     * The home screen draws its own iOS status bar, so the system one is hidden here. When the phone
+     * uses navigation buttons and iOSify's own gesture bar is running, the buttons are hidden too,
+     * leaving just the iPhone home bar over the wallpaper.
+     */
     private fun hideSystemStatusBar() {
-        WindowCompat.getInsetsController(window, window.decorView).run {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.statusBars())
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+        val insets = ViewCompat.getRootWindowInsets(window.decorView) ?: return
+        val buttons = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.tappableElement()).bottom > 0
+        if (buttons && IOSAccessibilityService.instance != null) {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
         }
     }
 
