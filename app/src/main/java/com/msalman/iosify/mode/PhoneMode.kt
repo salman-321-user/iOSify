@@ -67,7 +67,7 @@ object PhoneMode {
 
     /** Where the gesture switch lives on this brand of phone, shown under the step. */
     fun gestureSettingsPath(): String = when (Build.MANUFACTURER.lowercase()) {
-        "xiaomi", "redmi", "poco" -> "Settings \u2192 Additional settings \u2192 System navigation \u2192 Gestures"
+        "xiaomi", "redmi", "poco" -> "System navigation \u2192 Gestures"
         "samsung" -> "Settings \u2192 Display \u2192 Navigation bar \u2192 Swipe gestures"
         "oppo", "realme", "oneplus" -> "Settings \u2192 System settings \u2192 System navigation \u2192 Gestures"
         "vivo", "iqoo" -> "Settings \u2192 System navigation \u2192 Gestures"
@@ -75,8 +75,14 @@ object PhoneMode {
         else -> "Settings \u2192 System \u2192 Gestures \u2192 System navigation \u2192 Gesture navigation"
     }
 
-    /** Navigation settings screens to try, most specific first; the last one always exists. */
+    /**
+     * Navigation settings screens to try, most specific first; the last one always exists.
+     * Xiaomi's page comes first: on Xiaomi phones the standard Android "gesture navigation" screen
+     * only holds sensitivity options, and the Gestures/Buttons choice lives in the Xiaomi launcher.
+     */
     fun gestureSettingsIntents(): List<Intent> = listOf(
+        Intent("com.miui.home.action.navigation_bar_type_settings"),
+        Intent().setComponent(ComponentName("com.miui.home", "com.miui.home.recents.settings.NavigationBarTypeActivity")),
         Intent("com.android.settings.GESTURE_NAVIGATION_SETTINGS"),
         Intent("android.settings.GESTURE_NAVIGATION_SETTINGS"),
         Intent().setComponent(ComponentName("com.android.settings", "com.android.settings.Settings\$NavigationBarSettingsActivity")),
