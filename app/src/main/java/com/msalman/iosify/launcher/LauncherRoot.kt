@@ -442,6 +442,9 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
                     val s = 1f - 0.05f * dim
                     scaleX = s
                     scaleY = s
+                    // iOS blurs the home screen behind folders, menus and search. Many phones
+                    // (Xiaomi among them) don't support window blur, so fade it out instead.
+                    alpha = 1f - 0.85f * dim
                 }
         ) {
             IOSStatusBar(Color.White, Modifier.height(statusH))
@@ -534,7 +537,7 @@ fun LauncherRoot(homeEvents: SharedFlow<Unit>, setWindowBlur: (Int) -> Unit) {
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
 
-        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f * dim)))
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * dim)))
 
         if (gallery) {
             WidgetGallery(
